@@ -6,8 +6,9 @@
     'use strict';
 
     var ENABLED = !!root.AURORA_TUTORIAL;
-    /* 完成标记按版本分桶：装完新版本会再自动走一次，同一版本后续再打开就跳过 */
+    /* 完成标记按构建分桶：装完新包第一次打开自动走一遍，同一包后续再打开就跳过 */
     var DONE_KEY = 'aurora_tour_done_v1' + (function () {
+        if (root.AURORA_BUILD) return '_' + String(root.AURORA_BUILD);
         var ver = '';
         try {
             var m = /\/(\d+\.\d+\.\d+)\s+Chrome\//.exec(String((root.navigator && root.navigator.userAgent) || ''));

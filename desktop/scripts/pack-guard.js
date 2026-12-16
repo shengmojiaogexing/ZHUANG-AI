@@ -73,8 +73,11 @@ log('1/5', '舞台目录已就绪 → .pack/app');
 if (process.env.AURORA_TOUR === '1') {
     const idxPath = path.join(APP_DIR, 'renderer', 'index.html');
     if (fs.existsSync(idxPath)) {
+        /* 构建戳：引导的「已完成」标记按构建区分，装了新包第一次打开会再自动走一遍 */
+        const buildId = new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14);
         const html = fs.readFileSync(idxPath, 'utf8')
-            .replace('window.AURORA_TUTORIAL = false', 'window.AURORA_TUTORIAL = true');
+            .replace('window.AURORA_TUTORIAL = false',
+                "window.AURORA_TUTORIAL = true; window.AURORA_BUILD = '" + buildId + "';");
         fs.writeFileSync(idxPath, html, 'utf8');
     }
     const pkgPath = path.join(APP_DIR, 'package.json');
