@@ -1,0 +1,146 @@
+{
+  "name": "aurora-studio-desktop",
+  "productName": "Aurora Studio",
+  "version": "6.1.3",
+  "description": "Aurora Studio 一体化跨平台桌面工作台（五渠道生图/对话 · RunningHub · ComfyUI · Flow 侧展 · 快捷圆环 · 一键中性灰）",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "sync:ui": "node scripts/sync-ui.js",
+    "prebuild:win": "npm run sync:ui",
+    "build:win": "electron-builder --win --x64",
+    "build:win:guard": "node scripts/pack-guard.js",
+    "prebuild:mac": "npm run sync:ui && node scripts/build-mac-hook.js",
+    "build:mac": "electron-builder --mac --arm64 && electron-builder --mac --x64",
+    "prebuild:mac:arm64": "npm run sync:ui && node scripts/build-mac-hook.js",
+    "build:mac:arm64": "electron-builder --mac --arm64",
+    "prebuild:mac:x64": "npm run sync:ui && node scripts/build-mac-hook.js",
+    "build:mac:x64": "electron-builder --mac --x64"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "electron": "35.7.5",
+    "electron-builder": "^25.1.8",
+    "javascript-obfuscator": "^5.12.0"
+  },
+  "build": {
+    "appId": "com.aurora.studio.desktop",
+    "productName": "Aurora Studio",
+    "afterPack": "scripts/mac-adhoc-sign.js",
+    "asar": true,
+    "asarUnpack": [
+      "build/icon.png"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "bridge-server.js",
+      "clash-proxy.js",
+      "flow/**/*",
+      "ring/*.js",
+      "renderer/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.png",
+      "extraResources": [
+        {
+          "from": "build/AIProxyLauncher.exe",
+          "to": "clash/AIProxyLauncher.exe"
+        },
+        {
+          "from": "build/win-alt-right-hook.exe",
+          "to": "win-alt-right-hook.exe"
+        },
+        {
+          "from": "../ZHUANG-AI-Bridge",
+          "to": "ps-bridge",
+          "filter": [
+            "**/*",
+            "!install-mac.sh"
+          ]
+        }
+      ],
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "dir",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Aurora-Studio-${version}-Windows-x64.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Aurora Studio",
+      "runAfterFinish": true,
+      "installerLanguages": [
+        "zh_CN"
+      ],
+      "language": "2052",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "Aurora-Studio-${version}-Windows-Setup.exe"
+    },
+    "portable": {
+      "artifactName": "Aurora-Studio-${version}-Windows-Portable.exe"
+    },
+    "mac": {
+      "icon": "build/icon.png",
+      "category": "public.app-category.graphics-design",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "identity": null,
+      "extraResources": [
+        {
+          "from": "build/mac-cmd-right-hook",
+          "to": "mac-cmd-right-hook"
+        },
+        {
+          "from": "../ZHUANG-AI-Bridge",
+          "to": "ps-bridge",
+          "filter": [
+            "**/*",
+            "!win/**"
+          ]
+        }
+      ],
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "artifactName": "Aurora-Studio-${version}-macOS-${arch}.${ext}"
+    },
+    "dmg": {
+      "title": "Aurora Studio ${version}",
+      "window": {
+        "width": 540,
+        "height": 380
+      }
+    }
+  }
+}

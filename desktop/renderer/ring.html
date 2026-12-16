@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>快捷圆环</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        html, body {
+            width: 540px;
+            height: 540px;
+            overflow: hidden;
+            background: transparent;
+            user-select: none;
+            font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+        }
+        .ring-stage {
+            width: 540px;
+            height: 540px;
+            position: relative;
+            transform: scale(0.86);
+            opacity: 0;
+            transition: transform 110ms cubic-bezier(0.2, 0.9, 0.25, 1), opacity 95ms ease-out;
+        }
+        .ring-stage.is-show {
+            transform: scale(1);
+            opacity: 1;
+        }
+        canvas {
+            display: block;
+            width: 540px;
+            height: 540px;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+    <div class="ring-stage" id="ringStage">
+        <canvas id="ringCanvas" width="1080" height="1080"></canvas>
+    </div>
+
+    <script>
+        (function () {
+            var api = window.RingAPI;
+            var canvas = document.getElementById('ringCanvas');
+            var stage = document.getElementById('ringStage');
+            var ctx = canvas.getContext('2d');
+
+            var SIZE = 540;
+            var DPR = 2;
+            var CX = SIZE / 2;
+            var CY = SIZE / 2;
+            var INNER_R = 96;
+            var OUTER_R = 224;
+            var POP_DIST = 12;
+
+            var groups = [];
+            var level = 'categories'; // 'categories' | 'presets'
+            var activeCategory = null;
+            var hoveredIndex = -1;
+            var pointerAngle = null;
+            var pointerDist = 0;
+
+            function currentItems() {
+                if (level === 'presets' && activeCategory) {
+                    return (activeCategory.items || []).map(function (it) {
+                        return {
+                            label: it.name || '',
+                            prompt: it.prompt || '',
+                            category: activeCategory.category || ''
+                        };
+                    });
+                }
+                return groups.map(function (g) {
+                    return {
+                        label: g.category || '未分类',
+                        group: g,
+                        count: (g.items && g.items.length) || 0
+                    };
+                });
+            }
+
+            function shortLabel(str, total) {
+                var s = String(str || '').trim();
+                var max = total > 18 ? 4 : (total > 12 ? 5 : 6);
+                if (s.length <= max) return s;
+                return s.slice(0, Math.max(2, max - 1)) + '…';
+            }
+
+            function draw() {
+                ctx.save();
+                ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+                ctx.clearRect(0, 0, SIZE, SIZE);
+
+                var items = currentItems();
+                var count = items.length;
+                if (count === 0) {
+                    drawCenterHub('无预设', '请在预设页添加预设', 'Aurora Studio 已联动');
+                    ctx.restore();
+                    return;
+                }
+
+                var step = (Math.PI * 2) / count;
+                var startOffset = -Math.PI / 2 - step / 2;
+                var gapAngle = Math.min(0.032, step * 0.08);
+
+                // 先画普通扇区，最后画悬停扇区保证投影和外弹在最顶层
+                for (var pass = 0; pass < 2; pass++) {
+                    for (var i = 0; i < count; i++) {
+                        var isHover = i === hoveredIndex;
+                        if ((pass === 0 && isHover) || (pass === 1 && !isHover)) continue;
+
+                        var a0 = startOffset + i * step + gapAngle / 2;
+                        var a1 = startOffset + (i + 1) * step - gapAngle / 2;
+                        var mid = (a0 + a1) / 2;
+                        var pop = isHover ? POP_DIST : 0;
+                        var ox = Math.cos(mid) * pop;
+                        var oy = Math.sin(mid) * pop;
+
+                        ctx.save();
+                        ctx.translate(CX + ox, CY + oy);
+
+                        ctx.beginPath();
+                        ctx.arc(0, 0, OUTER_R, a0, a1);
+                        ctx.arc(0, 0, INNER_R + 5, a1, a0, true);
+                        ctx.closePath();
+
+                        if (isHover) {
+                            ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+                            ctx.shadowBlur = 16;
+                            ctx.shadowOffsetY = 4;
+                        }
+
+                        var grad = ctx.createRadialGradient(0, 0, INNER_R, 0, 0, OUTER_R);
+                        if (isHover) {
+                            grad.addColorStop(0, 'rgba(30, 62, 46, 0.96)');
+                            grad.addColorStop(1, 'rgba(20, 44, 33, 0.96)');
+                        } else if (i % 2 === 0) {
+                            grad.addColorStop(0, 'rgba(42, 46, 51, 0.92)');
+                            grad.addColorStop(1, 'rgba(30, 33, 38, 0.92)');
+                        } else {
+                            grad.addColorStop(0, 'rgba(50, 55, 61, 0.92)');
+                            grad.addColorStop(1, 'rgba(35, 39, 44, 0.92)');
+                        }
+                        ctx.fillStyle = grad;
+                        ctx.fill();
+
+                        ctx.shadowColor = 'transparent';
+                        ctx.lineWidth = isHover ? 1.8 : 1;
+                        ctx.strokeStyle = isHover ? '#07c160' : 'rgba(255, 255, 255, 0.14)';
+                        ctx.stroke();
+
+                        // 扇区外缘发丝高光
+                        ctx.beginPath();
+                        ctx.arc(0, 0, OUTER_R - 0.8, a0 + 0.01, a1 - 0.01);
+                        ctx.lineWidth = isHover ? 2.2 : 1.1;
+                        ctx.strokeStyle = isHover ? '#4ade80' : 'rgba(255, 255, 255, 0.22)';
+                        ctx.stroke();
+
+                        // 文字标注
+                        var textR = (INNER_R + 8 + OUTER_R) / 2;
+                        var tx = Math.cos(mid) * textR;
+                        var ty = Math.sin(mid) * textR;
+                        ctx.fillStyle = isHover ? '#ffffff' : '#e6e8ec';
+                        ctx.font = (isHover ? '700 ' : '600 ') + (count > 18 ? '12px' : '13px') + ' "Microsoft YaHei", "PingFang SC", sans-serif';
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'middle';
+                        ctx.fillText(shortLabel(items[i].label, count), tx, ty);
+
+                        ctx.restore();
+                    }
+                }
+
+                // 中心圆盘
+                var hovered = hoveredIndex >= 0 ? items[hoveredIndex] : null;
+                var title = level === 'presets' && activeCategory ? activeCategory.category : '预设';
+                var sub = level === 'presets'
+                    ? (hovered ? hovered.label : ('共 ' + count + ' 项 · 右键返回'))
+                    : (hovered ? (hovered.label + ' · ' + hovered.count + ' 项') : ('选择分类 · ' + count + ' 类'));
+                var foot = level === 'presets' ? '点击套用并复制' : 'Aurora Studio 已联动';
+
+                drawCenterHub(title, sub, foot);
+                ctx.restore();
+            }
+
+            function drawCenterHub(title, sub, foot) {
+                ctx.save();
+                ctx.translate(CX, CY);
+
+                // 中心深色盘
+                ctx.beginPath();
+                ctx.arc(0, 0, INNER_R - 2, 0, Math.PI * 2);
+                ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+                ctx.shadowBlur = 18;
+                ctx.fillStyle = 'rgba(28, 32, 36, 0.94)';
+                ctx.fill();
+
+                // 微信绿外圈边框
+                ctx.shadowColor = 'transparent';
+                ctx.lineWidth = 2;
+                ctx.strokeStyle = '#07c160';
+                ctx.stroke();
+
+                // 方向指示点 / 线
+                if (pointerAngle !== null && pointerDist > 18) {
+                    var dx = Math.cos(pointerAngle) * (INNER_R - 14);
+                    var dy = Math.sin(pointerAngle) * (INNER_R - 14);
+                    ctx.beginPath();
+                    ctx.arc(dx, dy, 4.5, 0, Math.PI * 2);
+                    ctx.fillStyle = '#22c55e';
+                    ctx.fill();
+                } else {
+                    ctx.beginPath();
+                    ctx.arc(0, -(INNER_R - 22), 4.5, 0, Math.PI * 2);
+                    ctx.fillStyle = '#22c55e';
+                    ctx.fill();
+                }
+
+                // 中心大标题
+                ctx.fillStyle = '#ffffff';
+                ctx.font = '700 20px "Microsoft YaHei", "PingFang SC", sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(String(title).slice(0, 8), 0, -10);
+
+                // 副标题
+                ctx.fillStyle = '#b4bac2';
+                ctx.font = '500 12px "Microsoft YaHei", "PingFang SC", sans-serif';
+                ctx.fillText(String(sub).slice(0, 14), 0, 18);
+
+                // 底部绿字状态
+                ctx.fillStyle = '#22c55e';
+                ctx.font = '600 11px "Microsoft YaHei", "PingFang SC", sans-serif';
+                ctx.fillText(foot, 0, 56);
+
+                ctx.restore();
+            }
+
+            function hitTest(clientX, clientY) {
+                var rect = canvas.getBoundingClientRect();
+                var dx = clientX - rect.left - CX;
+                var dy = clientY - rect.top - CY;
+                var dist = Math.hypot(dx, dy);
+                var angle = Math.atan2(dy, dx);
+                pointerAngle = angle;
+                pointerDist = dist;
+
+                var items = currentItems();
+                if (!items.length || dist < INNER_R + 2 || dist > OUTER_R + POP_DIST + 10) {
+                    return { index: -1, dist: dist };
+                }
+                var step = (Math.PI * 2) / items.length;
+                var startOffset = -Math.PI / 2 - step / 2;
+                var rel = (angle - startOffset) % (Math.PI * 2);
+                if (rel < 0) rel += Math.PI * 2;
+                var idx = Math.floor(rel / step);
+                if (idx >= items.length) idx = items.length - 1;
+                return { index: idx, dist: dist };
+            }
+
+            function selectIndex(idx) {
+                var items = currentItems();
+                if (idx < 0 || idx >= items.length) return;
+                var chosen = items[idx];
+                if (level === 'categories') {
+                    activeCategory = chosen.group;
+                    level = 'presets';
+                    hoveredIndex = -1;
+                    draw();
+                } else {
+                    if (api) {
+                        api.applyPreset({
+                            name: chosen.label,
+                            category: chosen.category,
+                            prompt: chosen.prompt
+                        });
+                    }
+                }
+            }
+
+            canvas.addEventListener('mousemove', function (e) {
+                var hit = hitTest(e.clientX, e.clientY);
+                if (hit.index !== hoveredIndex || pointerDist > 18) {
+                    hoveredIndex = hit.index;
+                    draw();
+                }
+            });
+
+            canvas.addEventListener('click', function (e) {
+                var hit = hitTest(e.clientX, e.clientY);
+                if (hit.index >= 0) {
+                    selectIndex(hit.index);
+                } else if (hit.dist > OUTER_R + POP_DIST + 6) {
+                    if (api) api.close();
+                } else if (hit.dist < INNER_R && level === 'presets') {
+                    level = 'categories';
+                    activeCategory = null;
+                    hoveredIndex = -1;
+                    draw();
+                }
+            });
+
+            window.addEventListener('contextmenu', function (e) {
+                e.preventDefault();
+                if (level === 'presets') {
+                    level = 'categories';
+                    activeCategory = null;
+                    hoveredIndex = -1;
+                    draw();
+                } else if (api) {
+                    api.close();
+                }
+            });
+
+            window.addEventListener('keydown', function (e) {
+                if (e.key === 'Escape') {
+                    if (level === 'presets') {
+                        level = 'categories';
+                        activeCategory = null;
+                        hoveredIndex = -1;
+                        draw();
+                    } else if (api) {
+                        api.close();
+                    }
+                    return;
+                }
+                if (e.key >= '1' && e.key <= '9') {
+                    selectIndex(parseInt(e.key, 10) - 1);
+                }
+            });
+
+            if (api) {
+                api.onOpen(function (data) {
+                    groups = (data && Array.isArray(data.groups)) ? data.groups : [];
+                    level = 'categories';
+                    activeCategory = null;
+                    hoveredIndex = -1;
+                    pointerAngle = null;
+                    pointerDist = 0;
+                    stage.classList.remove('is-show');
+                    draw();
+                    requestAnimationFrame(function () {
+                        stage.classList.add('is-show');
+                    });
+                });
+            }
+        })();
+    </script>
+</body>
+</html>

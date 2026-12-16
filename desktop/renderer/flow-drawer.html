@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>Aurora Studio · Flow 工作区</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        html, body {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #1b1d21;
+            color: #e8eaed;
+            font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+            font-size: 12px;
+            user-select: none;
+        }
+        .fd-bar {
+            height: 44px;
+            background: #23262b;
+            border-bottom: 1px solid #33373e;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 10px;
+            -webkit-app-region: drag;
+        }
+        .fd-left, .fd-right {
+            display: flex;
+            align-items: center;
+            min-width: 0;
+        }
+        .fd-badge {
+            display: inline-flex;
+            align-items: center;
+            height: 24px;
+            padding: 0 8px;
+            border-radius: 6px;
+            background: #182b20;
+            border: 1px solid #266041;
+            color: #4ade80;
+            font-weight: 700;
+            font-size: 11.5px;
+            margin-right: 8px;
+            flex-shrink: 0;
+        }
+        .fd-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: #9ca3af;
+            margin-right: 5px;
+        }
+        .fd-dot.is-on { background: #07c160; }
+        .fd-btn {
+            -webkit-app-region: no-drag;
+            height: 26px;
+            padding: 0 8px;
+            border-radius: 6px;
+            background: #2e3239;
+            border: 1px solid #3f444d;
+            color: #dde1e7;
+            font-size: 11.5px;
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            margin-right: 5px;
+            flex-shrink: 0;
+        }
+        .fd-btn:hover { border-color: #07c160; color: #ffffff; }
+        .fd-btn.is-green {
+            background: #07c160;
+            border-color: #07c160;
+            color: #ffffff;
+        }
+        .fd-btn.is-green:hover { background: #06ad56; }
+        .fd-btn.is-active {
+            background: #182b20;
+            border-color: #07c160;
+            color: #4ade80;
+        }
+        .fd-btn.is-danger {
+            background: #3d2224;
+            border-color: #6b2e33;
+            color: #f87171;
+        }
+        .fd-status {
+            font-size: 11px;
+            color: #9ba1ab;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            max-width: 240px;
+            margin-left: 4px;
+        }
+        .fd-banner {
+            height: 42px;
+            background: #163022;
+            border-bottom: 1px solid #266041;
+            padding: 0 12px;
+            display: none;
+            align-items: center;
+            justify-content: space-between;
+        }
+        .fd-banner.is-show { display: flex; }
+        .fd-banner-msg {
+            color: #a7f3d0;
+            font-size: 12px;
+            font-weight: 600;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            margin-right: 10px;
+        }
+        .fd-banner-actions {
+            display: flex;
+            align-items: center;
+            flex-shrink: 0;
+        }
+    </style>
+</head>
+<body>
+    <header class="fd-bar">
+        <div class="fd-left">
+            <div class="fd-badge">
+                <span class="fd-dot" id="fdDot"></span>
+                <span>Flow 工作区</span>
+            </div>
+            <div class="fd-btn" id="btnBack" role="button" title="后退">←</div>
+            <div class="fd-btn" id="btnReload" role="button" title="刷新页面">刷新</div>
+            <div class="fd-btn" id="btnHome" role="button" title="回到 Google Flow 首页">首页</div>
+            <span class="fd-status" id="fdStatus">正在加载 Google Flow…</span>
+        </div>
+        <div class="fd-right">
+            <div class="fd-btn" id="btnProxyCycle" role="button" title="点击切换代理模式（系统默认 / 自定义代理 / 直连）">代理: 系统</div>
+            <div class="fd-btn" id="btnDetach" role="button" title="贴边跟随主窗 / 自由独立拖动">贴边跟随</div>
+            <div class="fd-btn is-green" id="btnCollapse" role="button" title="收起 Flow 侧展面板">收起</div>
+        </div>
+    </header>
+
+    <div class="fd-banner" id="fdBanner">
+        <span class="fd-banner-msg" id="fdBannerMsg">已传入选区与提示词，请在下方 Flow 页面点击「生成」</span>
+        <div class="fd-banner-actions">
+            <div class="fd-btn" id="btnCopyImg" role="button">复制图</div>
+            <div class="fd-btn" id="btnCopyPrompt" role="button">复制词</div>
+            <div class="fd-btn is-green" id="btnGrabNow" role="button">立即抓图回贴</div>
+            <div class="fd-btn is-danger" id="btnCancel" role="button">取消</div>
+        </div>
+    </div>
+
+    <script>
+        (function () {
+            var api = window.FlowDrawerAPI;
+            if (!api) return;
+            var currentState = null;
+
+            function $(id) { return document.getElementById(id); }
+
+            function render(st) {
+                currentState = st || {};
+                var emb = currentState.embedded || {};
+                var dot = $('fdDot');
+                if (dot) dot.className = 'fd-dot' + ((emb.ready || emb.onProject) ? ' is-on' : '');
+
+                var statusEl = $('fdStatus');
+                if (statusEl) {
+                    if (currentState.busy) statusEl.textContent = currentState.statusText || '协作处理中…';
+                    else if (emb.onProject) statusEl.textContent = 'Flow 项目页就绪 · 已回传 ' + (currentState.completedReturns || 0) + ' 次';
+                    else if (emb.onFlow) statusEl.textContent = emb.hasSession ? '已登录 Flow，请进入项目页' : '请先登录 Google 账号';
+                    else statusEl.textContent = currentState.statusText || '正在连接 Google Flow…';
+                }
+
+                var cfg = currentState.config || {};
+                var pMode = cfg.proxyMode || 'system';
+                var pBtn = $('btnProxyCycle');
+                if (pBtn) {
+                    pBtn.textContent = pMode === 'custom'
+                        ? ('代理: ' + String(cfg.proxyUrl || '自定义').replace(/^https?:\/\//i, ''))
+                        : (pMode === 'direct' ? '代理: 直连' : '代理: 系统');
+                }
+
+                var dBtn = $('btnDetach');
+                if (dBtn) {
+                    dBtn.classList.toggle('is-active', !currentState.detached);
+                    dBtn.textContent = currentState.detached ? '自由窗口' : '贴边跟随';
+                }
+
+                var cBtn = $('btnCollapse');
+                if (cBtn) cBtn.textContent = currentState.side === 'right' ? '◀ 收起' : '收起 ▶';
+
+                var banner = $('fdBanner');
+                var task = currentState.stagedTask;
+                if (banner) {
+                    banner.classList.toggle('is-show', !!task);
+                    if (task) {
+                        $('fdBannerMsg').textContent = task.waitingForClick
+                            ? ('已就绪：请在下方点击 Flow「生成」 · ' + (task.promptPreview || ''))
+                            : ('正在传入选区与提示词… · ' + (task.promptPreview || ''));
+                        $('btnCopyImg').style.display = task.hasImage ? 'inline-flex' : 'none';
+                    }
+                }
+            }
+
+            $('btnBack').addEventListener('click', function () { api.nav('back'); });
+            $('btnReload').addEventListener('click', function () { api.nav('reload'); });
+            $('btnHome').addEventListener('click', function () { api.nav('home'); });
+            $('btnCollapse').addEventListener('click', function () { api.toggleDrawer(false); });
+            $('btnDetach').addEventListener('click', function () {
+                api.setDetached(!(currentState && currentState.detached));
+            });
+            $('btnProxyCycle').addEventListener('click', function () {
+                var order = ['system', 'custom', 'direct'];
+                var cur = (currentState && currentState.config && currentState.config.proxyMode) || 'system';
+                var next = order[(order.indexOf(cur) + 1) % order.length];
+                api.saveConfig({ proxyMode: next });
+            });
+            $('btnCopyImg').addEventListener('click', function () { api.copyStagedImage(); });
+            $('btnCopyPrompt').addEventListener('click', function () { api.copyStagedPrompt(); });
+            $('btnGrabNow').addEventListener('click', function () {
+                var btn = $('btnGrabNow');
+                if (btn) btn.disabled = true;
+                api.manualReturn().then(function (res) {
+                    if (res && !res.success && $('fdBannerMsg')) {
+                        $('fdBannerMsg').textContent = '抓图提示：' + (res.error || '未找到可回传的成图');
+                    }
+                }).catch(function () {}).finally(function () {
+                    if (btn) btn.disabled = false;
+                });
+            });
+            $('btnCancel').addEventListener('click', function () { api.cancelTask(); });
+
+            api.onState(render);
+            api.getState().then(render).catch(function () {});
+        })();
+    </script>
+</body>
+</html>

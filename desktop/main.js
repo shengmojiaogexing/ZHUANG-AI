@@ -1,0 +1,1207 @@
+/* ============================================================
+ * main.js — Aurora Studio 一体化桌面工作台主进程 (v5.10.0)
+ *
+ * 三大内置引擎：
+ *   1. PsBridgeServer        — ws://127.0.0.1:19876 对接 Photoshop 桥接插件
+ *   2. FlowDrawerController  — http://127.0.0.1:18765 + 贴边侧展式 Flow 工作区
+ *   3. HuanmengRingController — 跨平台悬浮快捷圆环（Alt+右键轻点 / Ctrl+Alt+R 唤出）
+ * ============================================================ */
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { pathToFileURL } = require('url');
+const { spawn } = require('child_process');
+const { app, BrowserWindow, ipcMain, dialog, clipboard, Tray, Menu, nativeImage, Notification, screen, shell, session } = require('electron');
+const { PsBridgeServer } = require('./bridge-server');
+const { FlowDrawerController } = require('./flow/flow-drawer');
+const { HuanmengRingController } = require('./ring/ring-window');
+const { GoogleClashProxy, shouldEnableFlowProxy } = require('./clash-proxy');
+
+function writeCrashLog(tag, err) {
+    try {
+        const logDir = app.getPath('userData');
+        fs.mkdirSync(logDir, { recursive: true });
+        const line = `[${new Date().toISOString()}] [${tag}] ${err && err.stack ? err.stack : String(err)}\n`;
+        fs.appendFileSync(path.join(logDir, 'startup-error.log'), line, 'utf8');
+    } catch (_) {}
+}
+
+process.on('uncaughtException', (err) => {
+    writeCrashLog('uncaughtException', err);
+});
+process.on('unhandledRejection', (err) => {
+    writeCrashLog('unhandledRejection', err);
+});
+
+if (process.platform === 'win32') {
+    try { app.setAppUserModelId('com.aurora.studio.desktop'); } catch (ignore) {}
+}
+
+let mainWindow = null;
+let bridgeServer = null;
+let flowDrawer = null;
+let ringCtrl = null;
+let tray = null;
+let googleClash = null;
+let cachedState = null;
+let cleanupStarted = false;
+const allowedSaveDirs = new Set();
+
+function resolveUnpackedIconPath() {
+    const raw = path.join(__dirname, 'build', 'icon.png');
+    const unpacked = raw.replace(/app\.asar([\\/])/, 'app.asar.unpacked$1');
+    if (fs.existsSync(unpacked)) return unpacked;
+    if (fs.existsSync(raw)) return raw;
+    return '';
+}
+
+function isTrustedSender(ev) {
+    const sender = ev && ev.sender;
+    if (!sender) return false;
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents === sender) return true;
+    if (flowDrawer && flowDrawer.drawerWindow && !flowDrawer.drawerWindow.isDestroyed() && flowDrawer.drawerWindow.webContents === sender) return true;
+    if (ringCtrl && ringCtrl.ringWin && !ringCtrl.ringWin.isDestroyed() && ringCtrl.ringWin.webContents === sender) return true;
+    return false;
+}
+
+function isDirWithinAllowed(targetDir) {
+    const resolved = path.resolve(String(targetDir || ''));
+    if (!resolved) return false;
+    const roots = Array.from(allowedSaveDirs);
+    for (const k of ['desktop', 'pictures', 'downloads', 'documents', 'temp', 'userData']) {
+        try {
+            const p = app.getPath(k);
+            if (p) roots.push(path.resolve(p));
+        } catch (_) {}
+    }
+    const ws = readWindowState();
+    if (ws && ws.lastSaveDir) roots.push(path.resolve(ws.lastSaveDir));
+    const normTarget = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    return roots.some((base) => {
+        const normBase = process.platform === 'win32' ? base.toLowerCase() : base;
+        return normTarget === normBase || normTarget.startsWith(normBase + path.sep);
+    });
+}
+
+// 首次从旧版 zhuang-ai-desktop / ZHUANG-AI 更名升级为 aurora-studio-desktop 时，无损迁移配置、历史与 Flow 登录态
+(function migrateLegacyUserDataIfNeeded() {
+    try {
+        const curDir = app.getPath('userData');
+        const marker = path.join(curDir, '.migrated-from-zhuang');
+        if (fs.existsSync(marker)) return;
+        const candidates = [
+            path.join(app.getPath('appData'), 'zhuang-ai-desktop'),
+            path.join(app.getPath('appData'), 'ZHUANG-AI')
+        ];
+        const legacyDir = candidates.find((d) => d !== curDir && fs.existsSync(d));
+        if (!legacyDir) return;
+        fs.mkdirSync(curDir, { recursive: true });
+        ['Local Storage', 'Partitions', 'history', 'bridge-config.json', 'window-state.json'].forEach((item) => {
+            const src = path.join(legacyDir, item);
+            const dst = path.join(curDir, item);
+            if (!fs.existsSync(src)) return;
+            const dstEmpty = !fs.existsSync(dst) || (fs.statSync(dst).isDirectory() && fs.readdirSync(dst).length === 0);
+            if (dstEmpty) {
+                try { fs.cpSync(src, dst, { recursive: true, force: true }); } catch (ignore) {}
+            }
+        });
+        try { fs.writeFileSync(marker, String(Date.now()), 'utf8'); } catch (ignore) {}
+    } catch (ignore) {}
+})();
+
+function stateFilePath() {
+    return path.join(app.getPath('userData'), 'window-state.json');
+}
+
+function historyDirPath() {
+    const dir = path.join(app.getPath('userData'), 'history');
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+}
+
+const LOCKED_WINDOW_WIDTH = 448;
+const MIN_WINDOW_HEIGHT = 580;
+const MAX_WINDOW_HEIGHT = 4096;
+
+function readWindowState() {
+    if (cachedState) return cachedState;
+    const defaults = {
+        width: LOCKED_WINDOW_WIDTH,
+        height: 860,
+        x: undefined,
+        y: undefined,
+        alwaysOnTop: true,
+        ringAltRightScope: 'global' // 'global' | 'photoshop' | 'off'
+    };
+    try {
+        const raw = fs.readFileSync(stateFilePath(), 'utf8');
+        const parsed = JSON.parse(raw);
+        cachedState = Object.assign({}, defaults, parsed);
+        cachedState.width = LOCKED_WINDOW_WIDTH;
+        if (typeof cachedState.alwaysOnTop !== 'boolean') cachedState.alwaysOnTop = true;
+    } catch (ignore) {
+        cachedState = defaults;
+    }
+    return cachedState;
+}
+
+function saveWindowState(patch) {
+    const next = Object.assign({}, readWindowState(), patch || {});
+    cachedState = next;
+    try {
+        fs.writeFileSync(stateFilePath(), JSON.stringify(next, null, 2), 'utf8');
+    } catch (ignore) {}
+    return next;
+}
+
+function applyAlwaysOnTop(win, enabled) {
+    if (!win || win.isDestroyed()) return;
+    const on = !!enabled;
+    if (process.platform === 'darwin') {
+        win.setAlwaysOnTop(on, on ? 'floating' : 'normal', 1);
+        try { win.setVisibleOnAllWorkspaces(on, { visibleOnFullScreen: true }); } catch (ignore) {}
+    } else {
+        win.setAlwaysOnTop(on, on ? 'screen-saver' : 'normal');
+    }
+    if (flowDrawer) flowDrawer.applyTopLevel(on);
+}
+
+function sendToRenderer(channel, payload) {
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
+        mainWindow.webContents.send(channel, payload);
+    }
+}
+
+async function syncFlowBuiltinClashProxy(state) {
+    if (!flowDrawer || typeof flowDrawer.setBuiltinClashProxy !== 'function') return;
+    const st = state || (googleClash ? googleClash.getState() : {});
+    const enable = shouldEnableFlowProxy(st);
+    try {
+        await flowDrawer.setBuiltinClashProxy(enable, enable ? Number(st.proxyPort) : 0);
+    } catch (err) {
+        writeCrashLog('syncFlowBuiltinClashProxy', err);
+    }
+}
+
+function parseDataUrl(dataUrl) {
+    const m = String(dataUrl || '').match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s);
+    if (!m) return null;
+    return { mimeType: m[1].toLowerCase(), buffer: Buffer.from(m[2], 'base64') };
+}
+
+function isBridgeVersionAtLeast(ver, minVer) {
+    const a = String(ver || '').split('.').map((n) => parseInt(n, 10) || 0);
+    const b = String(minVer || '').split('.').map((n) => parseInt(n, 10) || 0);
+    for (let i = 0; i < 3; i++) {
+        if ((a[i] || 0) > (b[i] || 0)) return true;
+        if ((a[i] || 0) < (b[i] || 0)) return false;
+    }
+    return true;
+}
+
+function detectImageHeaderFromBuffer(buf, fallbackMime) {
+    let mimeType = String(fallbackMime || 'image/png').toLowerCase();
+    let width = 0;
+    let height = 0;
+    if (!buf || buf.length < 16) return { mimeType, ext: 'png', width, height };
+    // PNG magic
+    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47) {
+        mimeType = 'image/png';
+        if (buf.length >= 24) {
+            width = buf.readUInt32BE(16);
+            height = buf.readUInt32BE(20);
+        }
+        return { mimeType, ext: 'png', width, height };
+    }
+    // JPEG magic
+    if (buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF) {
+        mimeType = 'image/jpeg';
+        let offset = 2;
+        while (offset + 8 < buf.length) {
+            if (buf[offset] !== 0xFF) { offset++; continue; }
+            const marker = buf[offset + 1];
+            if (marker === 0xD8 || marker === 0xD9 || marker === 0x01 || (marker >= 0xD0 && marker <= 0xD7)) {
+                offset += 2; continue;
+            }
+            const segLen = buf.readUInt16BE(offset + 2);
+            if (segLen < 2) break;
+            if ((marker >= 0xC0 && marker <= 0xC3) || (marker >= 0xC5 && marker <= 0xC7)
+                || (marker >= 0xC9 && marker <= 0xCB) || (marker >= 0xCD && marker <= 0xCF)) {
+                if (offset + 9 < buf.length) {
+                    height = buf.readUInt16BE(offset + 5);
+                    width = buf.readUInt16BE(offset + 7);
+                }
+                break;
+            }
+            offset += 2 + segLen;
+        }
+        return { mimeType, ext: 'jpg', width, height };
+    }
+    // WebP magic (RIFF....WEBP)
+    if (buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46
+        && buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50) {
+        mimeType = 'image/webp';
+        if (buf.length >= 30 && buf.toString('ascii', 12, 16) === 'VP8X') {
+            width = 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16));
+            height = 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16));
+        }
+        return { mimeType, ext: 'webp', width, height };
+    }
+    const ext = mimeType.includes('jpeg') ? 'jpg' : (mimeType.includes('webp') ? 'webp' : 'png');
+    return { mimeType, ext, width, height };
+}
+
+function stageDataUrlToLocalTempFile(dataUrl) {
+    const parsed = parseDataUrl(dataUrl);
+    if (!parsed || !parsed.buffer || !parsed.buffer.length) return null;
+    const hdr = detectImageHeaderFromBuffer(parsed.buffer, parsed.mimeType);
+    const tmpDir = path.join(os.tmpdir(), 'aurora-studio-place');
+    fs.mkdirSync(tmpDir, { recursive: true });
+    const fileName = 'place_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8) + '.' + hdr.ext;
+    const filePath = path.join(tmpDir, fileName);
+    fs.writeFileSync(filePath, parsed.buffer);
+    return {
+        filePath,
+        fileUrl: pathToFileURL(filePath).href,
+        mimeType: hdr.mimeType,
+        byteLength: parsed.buffer.length,
+        width: hdr.width,
+        height: hdr.height
+    };
+}
+
+function resolveBundledPsBridgeDir() {
+    const candidates = [
+        path.join(process.resourcesPath || '', 'ps-bridge'),
+        path.resolve(__dirname, '..', 'ZHUANG-AI-Bridge')
+    ];
+    for (const dir of candidates) {
+        if (dir && fs.existsSync(path.join(dir, 'manifest.json'))) return dir;
+    }
+    return '';
+}
+
+async function runInstallPsBridgeWizard() {
+    const srcDir = resolveBundledPsBridgeDir();
+    if (!srcDir) {
+        dialog.showMessageBox(mainWindow || undefined, {
+            type: 'warning',
+            title: '未找到内置桥接插件',
+            message: '当前目录未包含内置 Photoshop 桥接插件文件，请使用完整安装包重新安装。'
+        });
+        return { ok: false, error: 'missing_bridge_assets' };
+    }
+
+    if (process.platform === 'darwin') {
+        const macScript = path.join(srcDir, 'install-mac.sh');
+        if (fs.existsSync(macScript)) {
+            const pick = await dialog.showMessageBox(mainWindow || undefined, {
+                type: 'info',
+                title: '安装 Photoshop 桥接插件 (macOS)',
+                message: '是否在终端中一键安装 Aurora Studio 桥接端到本机 Photoshop？',
+                detail: '安装过程中终端会提示输入 Mac 开机密码（输入时不显示字符，输完按回车即可）。',
+                buttons: ['在终端一键安装', '仅打开插件目录', '取消'],
+                defaultId: 0,
+                cancelId: 2
+            });
+            if (pick.response === 0) {
+                const escaped = macScript.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+                const osa = `tell application "Terminal"\nactivate\ndo script "chmod +x \\"${escaped}\\" && \\"${escaped}\\""\nend tell`;
+                const proc = spawn('osascript', ['-e', osa], { stdio: 'ignore' });
+                proc.unref();
+                return { ok: true, mode: 'mac-terminal' };
+            }
+            if (pick.response === 1) {
+                shell.showItemInFolder(macScript);
+                return { ok: true, mode: 'reveal' };
+            }
+            return { ok: false, canceled: true };
+        }
+        shell.showItemInFolder(path.join(srcDir, 'manifest.json'));
+        return { ok: true, mode: 'reveal' };
+    }
+
+    if (process.platform !== 'win32') {
+        shell.showItemInFolder(path.join(srcDir, 'manifest.json'));
+        return { ok: true, mode: 'reveal' };
+    }
+
+    // 自动扫描本机已安装的 Photoshop 目录，如未检测到则弹窗让用户选择
+    const detectPsDirs = () => {
+        const found = [];
+        const seen = new Set();
+        for (const drive of ['C:', 'D:', 'E:', 'F:', 'G:']) {
+            const adobeRoot = path.join(drive + '\\', 'Program Files', 'Adobe');
+            if (!fs.existsSync(adobeRoot)) continue;
+            try {
+                for (const ent of fs.readdirSync(adobeRoot, { withFileTypes: true })) {
+                    if (!ent.isDirectory() || !/^Adobe Photoshop/i.test(ent.name)) continue;
+                    const full = path.join(adobeRoot, ent.name);
+                    const key = full.toLowerCase();
+                    if (seen.has(key)) continue;
+                    if (fs.existsSync(path.join(full, 'Photoshop.exe')) || fs.existsSync(path.join(full, 'Plug-ins'))) {
+                        seen.add(key);
+                        found.push(full);
+                    }
+                }
+            } catch (_) {}
+        }
+        return found;
+    };
+
+    let customPsDir = '';
+    const detected = detectPsDirs();
+    if (!detected.length) {
+        const pick = await dialog.showOpenDialog(mainWindow || undefined, {
+            title: '未自动找到 Photoshop，请手动选择 Adobe Photoshop 安装目录',
+            properties: ['openDirectory']
+        });
+        if (pick.canceled || !pick.filePaths || !pick.filePaths.length) {
+            return { ok: false, canceled: true };
+        }
+        customPsDir = pick.filePaths[0];
+    }
+
+    const scriptPath = path.join(app.getPath('temp'), 'aurora-install-ps-bridge.ps1');
+    const escapedSrc = srcDir.replace(/'/g, "''");
+    const escapedCustom = customPsDir.replace(/'/g, "''");
+    const psScript = [
+        '$ErrorActionPreference = "Stop"',
+        `$sourceDir = '${escapedSrc}'`,
+        `$customDir = '${escapedCustom}'`,
+        '$targets = New-Object System.Collections.Generic.List[string]',
+        'if ($customDir) {',
+        '  if ((Split-Path $customDir -Leaf) -ieq "Plug-ins") { $targets.Add($customDir) } else { $targets.Add((Join-Path $customDir "Plug-ins")) }',
+        '} else {',
+        '  $seen = @{}',
+        '  foreach ($root in @("HKLM:\\SOFTWARE\\Adobe\\Photoshop","HKLM:\\SOFTWARE\\WOW6432Node\\Adobe\\Photoshop")) {',
+        '    if (Test-Path $root) { Get-ChildItem $root -ErrorAction SilentlyContinue | ForEach-Object { $p = (Get-ItemProperty $_.PSPath -Name "ApplicationPath" -ErrorAction SilentlyContinue).ApplicationPath; if ($p -and (Test-Path $p)) { $k = $p.TrimEnd("\\","/").ToLowerInvariant(); if (-not $seen[$k]) { $seen[$k]=$true; $targets.Add((Join-Path $p.TrimEnd("\\","/") "Plug-ins")) } } } }',
+        '  }',
+        '  foreach ($d in @("C:","D:","E:","F:","G:")) {',
+        '    $ad = "$d\\Program Files\\Adobe"',
+        '    if (Test-Path $ad) { Get-ChildItem $ad -Directory -Filter "Adobe Photoshop*" -ErrorAction SilentlyContinue | ForEach-Object { $k = $_.FullName.ToLowerInvariant(); if (-not $seen[$k] -and ((Test-Path (Join-Path $_.FullName "Photoshop.exe")) -or (Test-Path (Join-Path $_.FullName "Plug-ins")))) { $seen[$k]=$true; $targets.Add((Join-Path $_.FullName "Plug-ins")) } } }',
+        '  }',
+        '}',
+        'if ($targets.Count -eq 0) { Write-Host "未找到 Photoshop 目录。" -ForegroundColor Red; Read-Host "按回车退出"; exit 1 }',
+        'Write-Host "=== 正在安装 Aurora Studio 桥接端到 Photoshop ===" -ForegroundColor Cyan',
+        'foreach ($pd in $targets) {',
+        '  $dst = Join-Path $pd "ZHUANG-AI-Bridge"',
+        '  Write-Host "安装目标：$dst"',
+        '  New-Item -ItemType Directory -Path $dst -Force | Out-Null',
+        '  $xf = @("install-mac.sh")',
+        '  $srcAddon = Join-Path $sourceDir "win\\x64\\TartTone.uxpaddon"',
+        '  $dstAddon = Join-Path $dst "win\\x64\\TartTone.uxpaddon"',
+        '  if ((Test-Path $srcAddon) -and (Test-Path $dstAddon)) {',
+        '    try {',
+        '      if ((Get-FileHash $srcAddon -Algorithm SHA256).Hash -eq (Get-FileHash $dstAddon -Algorithm SHA256).Hash) {',
+        '        $xf += "TartTone.uxpaddon"',
+        '      }',
+        '    } catch {}',
+        '  }',
+        '  & robocopy $sourceDir $dst /MIR /XF $xf /NFL /NDL /NJH /NJS /R:2 /W:1',
+        '  if ($LASTEXITCODE -ge 8) { Write-Host "复制失败，请先关闭 Photoshop 后重试。" -ForegroundColor Red; Read-Host "按回车退出"; exit $LASTEXITCODE }',
+        '}',
+        'Write-Host ""',
+        'Write-Host "安装成功！请重启 Photoshop，在菜单「增效工具 -> Aurora Studio 桥接端 -> Aurora 桥接」打开小面板即可自动连接。" -ForegroundColor Green',
+        'Write-Host ""',
+        'Read-Host "按回车键关闭窗口"'
+    ].join('\r\n');
+
+    fs.writeFileSync(scriptPath, '\uFEFF' + psScript, 'utf8');
+    // 使用安全数组参数触发标准 UAC 提权执行，兼容含空格或中文的用户名路径
+    const escapedScript = scriptPath.replace(/'/g, "''");
+    const launcher = spawn('powershell.exe', [
+        '-NoProfile',
+        '-ExecutionPolicy', 'Bypass',
+        '-Command',
+        `Start-Process powershell.exe -Verb RunAs -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','${escapedScript}')`
+    ], { windowsHide: true, stdio: 'ignore' });
+    launcher.unref();
+    return { ok: true, count: detected.length || 1 };
+}
+
+function rebuildTrayMenu() {
+    if (!tray) return;
+    const ws = readWindowState();
+    const ringSt = ringCtrl ? ringCtrl.getStatus() : {};
+    const flowSt = flowDrawer ? flowDrawer.getState() : {};
+    const menu = Menu.buildFromTemplate([
+        {
+            label: '显示 Aurora Studio 主窗口',
+            click: () => {
+                if (!mainWindow) createWindow();
+                else {
+                    if (mainWindow.isMinimized()) mainWindow.restore();
+                    mainWindow.show();
+                    mainWindow.focus();
+                }
+            }
+        },
+        {
+            label: '唤出快捷圆环 (' + (process.platform === 'darwin' ? '⌘+右键 / ' : 'Alt+右键 / ') + (ringSt.hotkey || (process.platform === 'darwin' ? 'Cmd+Alt+R' : 'Ctrl+Alt+R')) + ')',
+            click: () => { if (ringCtrl) ringCtrl.showAtCursor(); }
+        },
+        {
+            label: flowSt.drawerOpen ? '收起 Flow 侧展面板' : '弹出 Flow 侧展面板',
+            click: () => { if (flowDrawer) flowDrawer.toggleDrawer(); }
+        },
+        {
+            label: '一键安装 Photoshop 桥接插件…',
+            click: () => { runInstallPsBridgeWizard().catch(() => {}); }
+        },
+        { type: 'separator' },
+        {
+            label: '窗口始终置顶',
+            type: 'checkbox',
+            checked: ws.alwaysOnTop !== false,
+            click: (item) => {
+                saveWindowState({ alwaysOnTop: !!item.checked });
+                applyAlwaysOnTop(mainWindow, !!item.checked);
+                sendToRenderer('win:top-changed', { alwaysOnTop: !!item.checked });
+            }
+        },
+        { type: 'separator' },
+        {
+            label: '退出 Aurora Studio',
+            click: () => {
+                app.isQuitting = true;
+                app.quit();
+            }
+        }
+    ]);
+    tray.setContextMenu(menu);
+}
+
+function setupTray() {
+    if (tray) return;
+    const iconPath = resolveUnpackedIconPath();
+    if (!iconPath) return;
+    try {
+        // Windows 使用 32x32，macOS 顶部菜单栏使用 20x20 避免图标过大
+        const traySize = process.platform === 'darwin' ? 20 : 32;
+        const img = nativeImage.createFromPath(iconPath).resize({ width: traySize, height: traySize, quality: 'best' });
+        tray = new Tray(img);
+        tray.setToolTip('Aurora Studio 桌面工作台');
+        tray.on('double-click', () => {
+            if (mainWindow) {
+                if (mainWindow.isMinimized()) mainWindow.restore();
+                mainWindow.show();
+                mainWindow.focus();
+            }
+        });
+        rebuildTrayMenu();
+    } catch (ignore) {}
+}
+
+function clampInitialBounds(ws) {
+    const primary = screen.getPrimaryDisplay().workArea;
+    const targetH = Math.max(MIN_WINDOW_HEIGHT, Math.min(Number(ws.height) || 860, Math.max(MIN_WINDOW_HEIGHT, primary.height - 24)));
+    let x = typeof ws.x === 'number' && isFinite(ws.x) ? Math.round(ws.x) : undefined;
+    let y = typeof ws.y === 'number' && isFinite(ws.y) ? Math.round(ws.y) : undefined;
+    if (x !== undefined && y !== undefined) {
+        // 校验恢复位置是否仍在当前任意可见显示器工作区内，防止拔掉副屏后窗口不可见
+        const visible = screen.getAllDisplays().some((d) => {
+            const wa = d.workArea;
+            return x + LOCKED_WINDOW_WIDTH > wa.x + 48 && x < wa.x + wa.width - 48
+                && y + 80 > wa.y && y < wa.y + wa.height - 48;
+        });
+        if (!visible) {
+            x = undefined;
+            y = undefined;
+        }
+    }
+    return { x, y, height: targetH };
+}
+
+function createWindow() {
+    const ws = readWindowState();
+    const iconPath = resolveUnpackedIconPath();
+    const initB = clampInitialBounds(ws);
+    const bgMap = { dark: '#1b1b1b', white: '#ffffff', gray: '#f2f2f2' };
+    mainWindow = new BrowserWindow({
+        width: LOCKED_WINDOW_WIDTH,
+        height: initB.height,
+        x: initB.x,
+        y: initB.y,
+        minWidth: LOCKED_WINDOW_WIDTH,
+        maxWidth: LOCKED_WINDOW_WIDTH,
+        minHeight: MIN_WINDOW_HEIGHT,
+        maxHeight: MAX_WINDOW_HEIGHT,
+        maximizable: false,
+        fullscreenable: false,
+        frame: false,
+        title: 'Aurora Studio',
+        icon: iconPath || undefined,
+        backgroundColor: bgMap[ws.theme] || '#f2f2f2',
+        alwaysOnTop: ws.alwaysOnTop !== false,
+        webPreferences: {
+            preload: path.join(__dirname, 'preload.js'),
+            contextIsolation: true,
+            nodeIntegration: false,
+            webSecurity: false
+        }
+    });
+
+    // 强制锁定窗口宽度（仅允许上下调整高度，禁止左右拉伸或最大化变形）
+    mainWindow.setMinimumSize(LOCKED_WINDOW_WIDTH, MIN_WINDOW_HEIGHT);
+    mainWindow.setMaximumSize(LOCKED_WINDOW_WIDTH, MAX_WINDOW_HEIGHT);
+
+    applyAlwaysOnTop(mainWindow, ws.alwaysOnTop !== false);
+    mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+
+    let isEnforcingWidth = false;
+    function enforceLockedWidth(targetHeight, targetY) {
+        if (isEnforcingWidth || !mainWindow || mainWindow.isDestroyed() || mainWindow.isMinimized()) return;
+        const b = mainWindow.getBounds();
+        const h = Math.max(MIN_WINDOW_HEIGHT, Math.min(MAX_WINDOW_HEIGHT, Math.round(typeof targetHeight === 'number' ? targetHeight : b.height)));
+        const y = typeof targetY === 'number' ? Math.round(targetY) : b.y;
+        if (b.width !== LOCKED_WINDOW_WIDTH || b.height !== h || b.y !== y) {
+            isEnforcingWidth = true;
+            try {
+                mainWindow.setBounds({ x: b.x, y, width: LOCKED_WINDOW_WIDTH, height: h }, false);
+            } finally {
+                setTimeout(() => { isEnforcingWidth = false; }, 16);
+            }
+        }
+    }
+
+    let saveTimer = null;
+    function scheduleSaveBounds() {
+        if (flowDrawer) flowDrawer.syncPositionToMain();
+        if (saveTimer) clearTimeout(saveTimer);
+        saveTimer = setTimeout(() => {
+            if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMinimized()) return;
+            const b = mainWindow.getBounds();
+            saveWindowState({ x: b.x, y: b.y, width: LOCKED_WINDOW_WIDTH, height: b.height });
+        }, 350);
+    }
+
+    mainWindow.on('will-resize', (ev, newBounds) => {
+        if (newBounds && Math.round(newBounds.width) !== LOCKED_WINDOW_WIDTH) {
+            ev.preventDefault();
+            enforceLockedWidth(newBounds.height, newBounds.y);
+        }
+    });
+    mainWindow.on('move', scheduleSaveBounds);
+    mainWindow.on('resize', () => {
+        if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMinimized()) return;
+        const b = mainWindow.getBounds();
+        if (b.width !== LOCKED_WINDOW_WIDTH) {
+            enforceLockedWidth(b.height, b.y);
+        }
+        scheduleSaveBounds();
+    });
+    mainWindow.on('maximize', () => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        mainWindow.unmaximize();
+        enforceLockedWidth();
+    });
+    mainWindow.on('minimize', () => {
+        // 仅收起贴边跟随中的 Flow 抽屉；用户手动切为“自由窗口”时保持打开
+        if (flowDrawer && flowDrawer.drawerOpen && !flowDrawer.detached) flowDrawer.closeDrawer();
+    });
+    mainWindow.on('show', () => {
+        enforceLockedWidth();
+        applyAlwaysOnTop(mainWindow, readWindowState().alwaysOnTop);
+    });
+    mainWindow.on('restore', () => {
+        enforceLockedWidth();
+        applyAlwaysOnTop(mainWindow, readWindowState().alwaysOnTop);
+    });
+    mainWindow.on('closed', () => {
+        mainWindow = null;
+        // 主窗口关闭即彻底退出整个应用（销毁后台隐藏的 Flow 抽屉与圆环窗，避免僵尸进程锁死单实例导致下次打不开）
+        app.isQuitting = true;
+        if (flowDrawer) flowDrawer.closeDrawer();
+        app.quit();
+    });
+}
+
+function registerIpc() {
+    /* ---- 窗口控制 ---- */
+    /* 加密资源解密：渲染层是沙箱预加载，拿不到 fs，改由主进程解密后同步下发。
+       Lumina 预设引擎（nb3 数据 + 参数引擎）在发布包里只存在 AES-256-GCM 密文。 */
+    const GUARD_KEY_HEX = '9f2c7a41d8b3e6504c1fa7d29e83b5470a6d5c1e8f4b2739d0c6a5e1b8f34d27';
+
+    function readGuardedText(relPath) {
+        try {
+            const nodeCrypto = require('crypto');
+            const encPath = path.join(__dirname, relPath);
+            if (!fs.existsSync(encPath)) return '';
+            const buf = fs.readFileSync(encPath);
+            if (buf.length < 29) return '';
+            const key = Buffer.from(GUARD_KEY_HEX, 'hex');
+            const decipher = nodeCrypto.createDecipheriv('aes-256-gcm', key, buf.subarray(0, 12));
+            decipher.setAuthTag(buf.subarray(12, 28));
+            return Buffer.concat([decipher.update(buf.subarray(28)), decipher.final()]).toString('utf8');
+        } catch (ignore) {
+            return '';
+        }
+    }
+
+    let guardedLuminaCache;
+    function readGuardedLumina() {
+        if (guardedLuminaCache !== undefined) return guardedLuminaCache;
+        guardedLuminaCache = {
+            nb3: readGuardedText(path.join('renderer', 'lumina', 'nb3.enc')),
+            presets: readGuardedText(path.join('renderer', 'lumina', 'presets.enc'))
+        };
+        return guardedLuminaCache;
+    }
+    ipcMain.on('guard:lumina-sources', (event) => {
+        event.returnValue = readGuardedLumina();
+    });
+
+    ipcMain.handle('win:get-state', () => {
+        const ws = readWindowState();
+        return {
+            alwaysOnTop: ws.alwaysOnTop !== false,
+            platform: process.platform,
+            version: app.getVersion()
+        };
+    });
+
+    ipcMain.handle('win:set-top', (_ev, enabled) => {
+        const on = !!enabled;
+        saveWindowState({ alwaysOnTop: on });
+        applyAlwaysOnTop(mainWindow, on);
+        rebuildTrayMenu();
+        sendToRenderer('desktop:log', {
+            level: 'info',
+            scope: '系统',
+            message: on ? '已开启窗口始终置顶（悬浮于所有应用上方）' : '已取消窗口置顶'
+        });
+        return { alwaysOnTop: on };
+    });
+
+    ipcMain.handle('win:minimize', () => {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.minimize();
+        return true;
+    });
+
+    ipcMain.handle('win:close', (ev) => {
+        if (!isTrustedSender(ev)) return false;
+        app.isQuitting = true;
+        app.quit();
+        return true;
+    });
+
+    ipcMain.handle('win:set-theme', (ev, theme) => {
+        if (!isTrustedSender(ev)) return false;
+        const t = ['gray', 'white', 'dark'].includes(theme) ? theme : 'gray';
+        saveWindowState({ theme: t });
+        return true;
+    });
+
+    /* ---- PS 桥接 RPC ---- */
+    ipcMain.handle('bridge:status', () => {
+        return bridgeServer ? bridgeServer.getStatus() : { connected: false, port: 19876, doc: null };
+    });
+
+    ipcMain.handle('bridge:call', async (_ev, payload) => {
+        const p = payload || {};
+        if (!bridgeServer) throw new Error('本地桥接服务未就绪');
+        const params = p.params || {};
+        // 8K/4K 大图回贴零 Base64 直传：主进程原生落盘二进制原文件，仅通过 WebSocket 传 <1KB 文件路径给 PS 桥接直读！
+        if (p.method === 'placeOrOpen' && typeof params.dataUrl === 'string' && params.dataUrl.startsWith('data:image/')) {
+            const st = bridgeServer.getStatus();
+            if (isBridgeVersionAtLeast(st && st.clientVersion, '1.2.5')) {
+                let staged = null;
+                try {
+                    staged = stageDataUrlToLocalTempFile(params.dataUrl);
+                } catch (stageErr) {
+                    staged = null;
+                }
+                if (staged) {
+                    try {
+                        return await bridgeServer.call('placeOrOpen', {
+                            filePath: staged.filePath,
+                            fileUrl: staged.fileUrl,
+                            mimeType: staged.mimeType,
+                            byteLength: staged.byteLength,
+                            width: staged.width,
+                            height: staged.height,
+                            options: params.options || {}
+                        }, p.timeoutMs || 180000, p.id || '');
+                    } catch (fileErr) {
+                        const errStr = String((fileErr && fileErr.message) || fileErr || '');
+                        if (/LOCAL_FILE_UNAVAILABLE|getEntryWithUrl/i.test(errStr)) {
+                            bridgeServer.emitLog('warn', '本地二进制直传回退 Base64：' + errStr);
+                        } else {
+                            throw fileErr;
+                        }
+                    } finally {
+                        try { fs.unlinkSync(staged.filePath); } catch (_) {}
+                    }
+                }
+            }
+        }
+        return await bridgeServer.call(p.method, params, p.timeoutMs || 120000, p.id || '');
+    });
+
+    ipcMain.handle('bridge:install-ps-plugin', async (ev) => {
+        if (!isTrustedSender(ev)) return { ok: false, error: 'unauthorized' };
+        return runInstallPsBridgeWizard();
+    });
+
+    /* ---- 内置 Clash：Google AI Studio 渠道自动代理 ---- */
+    ipcMain.handle('clash:get-state', (ev) => {
+        if (!isTrustedSender(ev)) return null;
+        return googleClash
+            ? googleClash.getState()
+            : { supported: false, available: false, phase: 'unavailable', error: '内置 Clash 尚未初始化' };
+    });
+    ipcMain.handle('clash:sync-channel', async (ev, payload) => {
+        if (!isTrustedSender(ev)) throw new Error('未授权的内置 Clash 请求');
+        if (!googleClash) return null;
+        const p = payload || {};
+        const state = await googleClash.setChannel({
+            channel: p.channel,
+            autoEnabled: p.autoEnabled !== false,
+            apiHost: p.apiHost
+        });
+        await syncFlowBuiltinClashProxy(state);
+        return state;
+    });
+    ipcMain.handle('clash:ensure-google', async (ev, payload) => {
+        if (!isTrustedSender(ev)) throw new Error('未授权的内置 Clash 请求');
+        if (!googleClash) return null;
+        const state = await googleClash.ensureForGoogleRequest({ apiHost: payload && payload.apiHost });
+        await syncFlowBuiltinClashProxy(state);
+        return state;
+    });
+    ipcMain.handle('clash:list-nodes', async (ev, payload) => {
+        if (!isTrustedSender(ev)) throw new Error('未授权的内置 Clash 请求');
+        if (!googleClash) return { ok: false, error: '内置 Clash 尚未初始化' };
+        const result = await googleClash.listNodes(payload || {});
+        await syncFlowBuiltinClashProxy();
+        return result;
+    });
+    ipcMain.handle('clash:select-node', async (ev, payload) => {
+        if (!isTrustedSender(ev)) throw new Error('未授权的内置 Clash 请求');
+        if (!googleClash) return { ok: false, error: '内置 Clash 尚未初始化' };
+        const result = await googleClash.selectNode(payload || {});
+        await syncFlowBuiltinClashProxy();
+        return result;
+    });
+
+    /* ---- Flow 侧展面板 ---- */
+    ipcMain.handle('flow:get-state', () => (flowDrawer ? flowDrawer.getState() : null));
+    ipcMain.handle('flow:toggle-drawer', (_ev, open) => (flowDrawer ? flowDrawer.toggleDrawer(open) : false));
+    ipcMain.handle('flow:set-detached', (_ev, det) => (flowDrawer ? flowDrawer.setDetached(det) : false));
+    ipcMain.handle('flow:nav', (_ev, action) => (flowDrawer ? flowDrawer.nav(action) : false));
+    ipcMain.handle('flow:nav-go', (_ev, url) => (flowDrawer ? flowDrawer.navGo(url) : false));
+    ipcMain.handle('flow:manual-return', () => (flowDrawer ? flowDrawer.manualReturn() : { success: false }));
+    ipcMain.handle('flow:cancel-task', () => (flowDrawer ? flowDrawer.cancelTask() : { ok: false }));
+    ipcMain.handle('flow:copy-staged-image', () => (flowDrawer ? flowDrawer.copyStagedImage() : false));
+    ipcMain.handle('flow:copy-staged-prompt', () => (flowDrawer ? flowDrawer.copyStagedPrompt() : false));
+    ipcMain.handle('flow:save-config', (_ev, patch) => (flowDrawer ? flowDrawer.saveConfig(patch) : null));
+    ipcMain.handle('flow:open-external', () => (flowDrawer ? flowDrawer.openExternal() : false));
+
+    /* ---- 内置快捷圆环 ---- */
+    ipcMain.handle('ring:get-status', () => (ringCtrl ? ringCtrl.getStatus() : { ready: false }));
+    ipcMain.handle('ring:show', () => (ringCtrl ? ringCtrl.showAtCursor() : false));
+    ipcMain.handle('ring:hide', () => { if (ringCtrl) ringCtrl.hide(); return true; });
+    ipcMain.handle('ring:sync-presets', (_ev, groups) => {
+        if (ringCtrl) ringCtrl.setPresets(groups);
+        return ringCtrl ? ringCtrl.getStatus() : { ready: false };
+    });
+    ipcMain.handle('ring:set-alt-right', (_ev, scope) => {
+        saveWindowState({ ringAltRightScope: scope });
+        return ringCtrl ? ringCtrl.setAltRightScope(scope) : { ready: false };
+    });
+    ipcMain.handle('ring:request-mac-permission', async () => {
+        return ringCtrl ? await ringCtrl.requestMacAccessibilityPermission() : { ready: false };
+    });
+    ipcMain.handle('ring:select-preset', (_ev, payload) => {
+        return ringCtrl ? ringCtrl.handleSelectPreset(payload) : false;
+    });
+
+    /* ---- 原生文件系统与剪贴板 ---- */
+    ipcMain.handle('fs:choose-folder', async (ev) => {
+        if (!isTrustedSender(ev)) return '';
+        const res = await dialog.showOpenDialog(mainWindow, {
+            title: '选择图片保存目录',
+            properties: ['openDirectory', 'createDirectory']
+        });
+        if (res.canceled || !res.filePaths || !res.filePaths.length) return '';
+        const chosen = path.resolve(res.filePaths[0]);
+        allowedSaveDirs.add(chosen);
+        saveWindowState({ lastSaveDir: chosen });
+        return chosen;
+    });
+
+    ipcMain.handle('fs:pick-image', async (ev) => {
+        if (!isTrustedSender(ev)) return null;
+        const res = await dialog.showOpenDialog(mainWindow, {
+            title: '选择参考图',
+            properties: ['openFile'],
+            filters: [{ name: '图片文件', extensions: ['png', 'jpg', 'jpeg', 'webp'] }]
+        });
+        if (res.canceled || !res.filePaths || !res.filePaths.length) return null;
+        const filePath = res.filePaths[0];
+        const buf = fs.readFileSync(filePath);
+        const ext = path.extname(filePath).toLowerCase();
+        const mime = (ext === '.jpg' || ext === '.jpeg') ? 'image/jpeg' : (ext === '.webp' ? 'image/webp' : 'image/png');
+        return {
+            name: path.basename(filePath),
+            dataUrl: 'data:' + mime + ';base64,' + buf.toString('base64')
+        };
+    });
+
+    ipcMain.handle('fs:pick-json', async (ev) => {
+        if (!isTrustedSender(ev)) return null;
+        const res = await dialog.showOpenDialog(mainWindow, {
+            title: '导入 ComfyUI API 工作流 JSON',
+            properties: ['openFile'],
+            filters: [{ name: 'ComfyUI 工作流 JSON', extensions: ['json'] }]
+        });
+        if (res.canceled || !res.filePaths || !res.filePaths.length) return null;
+        const filePath = res.filePaths[0];
+        const text = fs.readFileSync(filePath, 'utf8');
+        return {
+            name: path.basename(filePath),
+            text
+        };
+    });
+
+    /* ---- CORS 豁免的 HTTP / Multipart 代理（供 RunningHub 与 ComfyUI 使用） ---- */
+    function assertHttpUrl(rawUrl) {
+        const u = new URL(String(rawUrl || '').trim());
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+            throw new Error('仅支持 http/https 协议地址');
+        }
+        return u.toString();
+    }
+
+    ipcMain.handle('net:request', async (ev, payload) => {
+        if (!isTrustedSender(ev)) throw new Error('未授权的网络请求');
+        const p = payload || {};
+        const url = assertHttpUrl(p.url);
+        const method = String(p.method || 'GET').toUpperCase();
+        const timeoutMs = Math.max(2000, Math.min(300000, Number(p.timeoutMs) || 60000));
+        const headers = (p.headers && typeof p.headers === 'object') ? Object.assign({}, p.headers) : {};
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+        try {
+            const init = { method, headers, signal: ctrl.signal };
+            if (p.body !== undefined && p.body !== null && method !== 'GET' && method !== 'HEAD') {
+                init.body = typeof p.body === 'string' ? p.body : JSON.stringify(p.body);
+            }
+            const res = await fetch(url, init);
+            const contentType = res.headers.get('content-type') || '';
+            if (p.responseType === 'base64') {
+                const ab = await res.arrayBuffer();
+                return {
+                    ok: res.ok,
+                    status: res.status,
+                    statusText: res.statusText || '',
+                    contentType,
+                    bodyBase64: Buffer.from(ab).toString('base64')
+                };
+            }
+            const bodyText = await res.text();
+            return {
+                ok: res.ok,
+                status: res.status,
+                statusText: res.statusText || '',
+                contentType,
+                bodyText
+            };
+        } finally {
+            clearTimeout(timer);
+        }
+    });
+
+    ipcMain.handle('net:upload-multipart', async (ev, payload) => {
+        if (!isTrustedSender(ev)) throw new Error('未授权的上传请求');
+        const p = payload || {};
+        const url = assertHttpUrl(p.url);
+        const parsed = parseDataUrl(p.dataUrl || '');
+        if (!parsed || !parsed.buffer || !parsed.buffer.length) {
+            throw new Error('上传图片数据无效');
+        }
+        const fieldName = String(p.fieldName || 'file').replace(/["\r\n]/g, '');
+        const fileName = path.basename(String(p.fileName || 'upload.png')).replace(/["\r\n]/g, '') || 'upload.png';
+        const mimeType = String(p.mimeType || parsed.mime || 'image/png').replace(/[\r\n]/g, '');
+        const boundary = '----AuroraStudioBoundary' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+        const parts = [];
+        const extra = (p.extraFields && typeof p.extraFields === 'object') ? p.extraFields : {};
+        for (const [k, v] of Object.entries(extra)) {
+            if (v === undefined || v === null) continue;
+            const safeKey = String(k).replace(/["\r\n]/g, '');
+            parts.push(Buffer.from(
+                `--${boundary}\r\nContent-Disposition: form-data; name="${safeKey}"\r\n\r\n${String(v)}\r\n`,
+                'utf8'
+            ));
+        }
+        parts.push(Buffer.from(
+            `--${boundary}\r\nContent-Disposition: form-data; name="${fieldName}"; filename="${fileName}"\r\nContent-Type: ${mimeType}\r\n\r\n`,
+            'utf8'
+        ));
+        parts.push(parsed.buffer);
+        parts.push(Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8'));
+        const bodyBuf = Buffer.concat(parts);
+
+        const headers = Object.assign({}, (p.headers && typeof p.headers === 'object') ? p.headers : {});
+        headers['Content-Type'] = `multipart/form-data; boundary=${boundary}`;
+        headers['Content-Length'] = String(bodyBuf.length);
+
+        const timeoutMs = Math.max(5000, Math.min(300000, Number(p.timeoutMs) || 120000));
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+        try {
+            const res = await fetch(url, { method: 'POST', headers, body: bodyBuf, signal: ctrl.signal });
+            const bodyText = await res.text();
+            return {
+                ok: res.ok,
+                status: res.status,
+                statusText: res.statusText || '',
+                contentType: res.headers.get('content-type') || '',
+                bodyText
+            };
+        } finally {
+            clearTimeout(timer);
+        }
+    });
+
+    ipcMain.handle('shell:open-external', async (ev, rawUrl) => {
+        if (!isTrustedSender(ev)) return false;
+        const u = String(rawUrl || '').trim();
+        if (!/^https?:\/\//i.test(u)) return false;
+        await shell.openExternal(u);
+        return true;
+    });
+
+    ipcMain.handle('fs:save-image', async (ev, payload) => {
+        if (!isTrustedSender(ev)) throw new Error('未授权的保存请求');
+        const { dirPath, fileName, dataUrl } = payload || {};
+        if (!dirPath || !fileName || !dataUrl) throw new Error('保存参数不完整');
+        const resolvedDir = path.resolve(String(dirPath));
+        if (!isDirWithinAllowed(resolvedDir)) {
+            throw new Error('目标目录未授权，请重新通过文件夹选择器指定保存目录');
+        }
+        const parsed = parseDataUrl(dataUrl);
+        if (!parsed) throw new Error('图片数据无效');
+        fs.mkdirSync(resolvedDir, { recursive: true });
+        const safeName = path.basename(String(fileName));
+        const fullPath = path.join(resolvedDir, safeName);
+        fs.writeFileSync(fullPath, parsed.buffer);
+        return { name: safeName, path: fullPath };
+    });
+
+    ipcMain.handle('fs:history-write', async (ev, payload) => {
+        if (!isTrustedSender(ev)) throw new Error('未授权请求');
+        const { fileName, dataUrl } = payload || {};
+        const parsed = parseDataUrl(dataUrl);
+        if (!parsed) throw new Error('图片数据无效');
+        const safeName = path.basename(String(fileName));
+        const fullPath = path.join(historyDirPath(), safeName);
+        fs.writeFileSync(fullPath, parsed.buffer);
+        return { fileName: safeName };
+    });
+
+    ipcMain.handle('fs:history-read', async (ev, payload) => {
+        if (!isTrustedSender(ev)) return '';
+        const { fileName, mimeType } = payload || {};
+        if (!fileName) return '';
+        const safeName = path.basename(String(fileName));
+        const fullPath = path.join(historyDirPath(), safeName);
+        if (!fs.existsSync(fullPath)) return '';
+        const buf = fs.readFileSync(fullPath);
+        const safeMime = /^image\/(png|jpeg|jpg|webp|gif)$/i.test(String(mimeType || ''))
+            ? String(mimeType).toLowerCase().replace('image/jpg', 'image/jpeg')
+            : 'image/png';
+        return 'data:' + safeMime + ';base64,' + buf.toString('base64');
+    });
+
+    ipcMain.handle('fs:history-delete', async (ev, fileName) => {
+        if (!isTrustedSender(ev)) return false;
+        if (!fileName) return true;
+        const safeName = path.basename(String(fileName));
+        const fullPath = path.join(historyDirPath(), safeName);
+        if (fs.existsSync(fullPath)) {
+            try { fs.unlinkSync(fullPath); } catch (ignore) {}
+        }
+        return true;
+    });
+
+    ipcMain.handle('clipboard:write', (ev, text) => {
+        if (!isTrustedSender(ev)) return false;
+        clipboard.writeText(String(text || ''));
+        return true;
+    });
+
+    /* ---- 系统桌面通知提醒 ---- */
+    ipcMain.handle('sys:notify', (ev, payload) => {
+        if (!isTrustedSender(ev)) return { ok: false, reason: 'unauthorized' };
+        const p = payload || {};
+        const title = String(p.title || 'Aurora Studio').slice(0, 80);
+        const body = String(p.body || '生成已完成').slice(0, 220);
+        const iconPath = resolveUnpackedIconPath();
+        const hasIcon = !!iconPath;
+
+        function fallbackTrayBalloon() {
+            if (process.platform === 'win32' && tray && typeof tray.displayBalloon === 'function') {
+                try {
+                    tray.displayBalloon({
+                        icon: hasIcon ? iconPath : undefined,
+                        iconType: hasIcon ? 'custom' : 'info',
+                        title,
+                        content: body,
+                        noSound: !!p.silent,
+                        respectQuietTime: false
+                    });
+                    return true;
+                } catch (ignore) {}
+            }
+            return false;
+        }
+
+        try {
+            if (Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
+                const n = new Notification({
+                    title,
+                    body,
+                    icon: hasIcon ? iconPath : undefined,
+                    silent: !!p.silent
+                });
+                n.on('click', () => {
+                    if (mainWindow && !mainWindow.isDestroyed()) {
+                        if (mainWindow.isMinimized()) mainWindow.restore();
+                        mainWindow.show();
+                        mainWindow.focus();
+                    }
+                });
+                n.on('failed', () => {
+                    fallbackTrayBalloon();
+                });
+                n.show();
+                return { ok: true, mode: 'notification' };
+            }
+        } catch (ignore) {}
+
+        if (fallbackTrayBalloon()) return { ok: true, mode: 'balloon' };
+        return { ok: false, reason: 'unsupported' };
+    });
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+    app.quit();
+} else {
+    app.on('second-instance', () => {
+        if (!mainWindow || mainWindow.isDestroyed()) {
+            createWindow();
+            return;
+        }
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+        applyAlwaysOnTop(mainWindow, readWindowState().alwaysOnTop);
+    });
+
+    app.on('window-all-closed', () => {
+        app.isQuitting = true;
+        app.quit();
+    });
+
+    app.whenReady().then(async () => {
+        const ws = readWindowState();
+
+        bridgeServer = new PsBridgeServer({
+            port: 19876,
+            onStatus: (st) => sendToRenderer('bridge:status', st),
+            onDoc: (doc) => sendToRenderer('bridge:doc', doc),
+            onProgress: (ev) => sendToRenderer('bridge:rpc-progress', ev),
+            onLog: (entry) => sendToRenderer('desktop:log', entry)
+        });
+        bridgeServer.start();
+
+        flowDrawer = new FlowDrawerController({
+            getMainWindow: () => mainWindow,
+            getAlwaysOnTop: () => readWindowState().alwaysOnTop !== false,
+            onLog: (entry) => sendToRenderer('desktop:log', entry),
+            onStateChange: (st) => {
+                sendToRenderer('flow:state', st);
+                rebuildTrayMenu();
+            }
+        });
+
+        ringCtrl = new HuanmengRingController({
+            onApplyPreset: (payload) => {
+                // 圆环选中预设后自动唤起并聚焦主窗，让用户立即可见并可直接回车发送
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                    if (mainWindow.isMinimized()) mainWindow.restore();
+                    mainWindow.show();
+                    mainWindow.focus();
+                }
+                sendToRenderer('ring:apply-preset', payload);
+            },
+            onLog: (entry) => sendToRenderer('desktop:log', entry),
+            onStatusChange: (st) => {
+                sendToRenderer('ring:status', st);
+                rebuildTrayMenu();
+            }
+        });
+
+        googleClash = new GoogleClashProxy({
+            session: session.defaultSession,
+            appRoot: __dirname,
+            resourcesPath: process.resourcesPath,
+            onState: (st) => sendToRenderer('clash:state', st),
+            onLog: (entry) => sendToRenderer('desktop:log', entry)
+        });
+        googleClash.refreshCoreStatus().catch(() => {});
+
+        registerIpc();
+        createWindow();
+        setupTray();
+
+        try {
+            await flowDrawer.start();
+        } catch (err) {
+            writeCrashLog('flowDrawer.start', err);
+            sendToRenderer('desktop:log', {
+                level: 'warn',
+                scope: 'Flow',
+                message: '内置 Flow 网关启动异常（不影响其他渠道使用）',
+                detail: err && err.message ? err.message : String(err)
+            });
+        }
+        try {
+            ringCtrl.start(ws.ringAltRightScope || 'global');
+        } catch (err) {
+            writeCrashLog('ringCtrl.start', err);
+        }
+        rebuildTrayMenu();
+
+        app.on('activate', () => {
+            if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+        });
+    }).catch((err) => {
+        writeCrashLog('whenReady', err);
+        try {
+            dialog.showErrorBox('Aurora Studio 启动失败', '启动初始化发生异常：\n' + (err && err.message ? err.message : String(err)));
+        } catch (_) {}
+    });
+
+    app.on('before-quit', (ev) => {
+        app.isQuitting = true;
+        if (cleanupStarted) return;
+        cleanupStarted = true;
+        ev.preventDefault();
+        (async () => {
+            try {
+                if (tray) { tray.destroy(); tray = null; }
+                if (ringCtrl) ringCtrl.stop();
+                if (bridgeServer) bridgeServer.stop();
+                if (flowDrawer) await Promise.race([flowDrawer.stop(), new Promise((r) => setTimeout(r, 1500))]);
+                if (googleClash) await Promise.race([googleClash.shutdown(), new Promise((r) => setTimeout(r, 5000))]);
+            } catch (ignore) {}
+            app.exit(0);
+        })();
+    });
+}

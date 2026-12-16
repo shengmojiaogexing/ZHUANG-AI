@@ -1,0 +1,195 @@
+/* ============================================================
+ * desktop.css — Aurora Studio Electron 桌面独立版专属样式
+ * ============================================================ */
+
+html,
+body {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: hidden;
+}
+
+body {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+/* 顶部无边框拖拽标题栏 */
+.desk-titlebar {
+    flex-shrink: 0;
+    height: 34px;
+    background: var(--wx-rail-bg);
+    border-bottom: 1px solid var(--wx-rail-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 8px 0 11px;
+    -webkit-app-region: drag;
+    user-select: none;
+}
+
+.desk-title-left,
+.desk-title-right {
+    display: flex;
+    align-items: center;
+}
+
+.desk-app-name {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--wx-text);
+    margin-right: 8px;
+    letter-spacing: 0.2px;
+}
+
+.desk-bridge-badge {
+    -webkit-app-region: no-drag;
+    display: inline-flex;
+    align-items: center;
+    height: 21px;
+    padding: 0 7px;
+    border-radius: 5px;
+    background: var(--wx-surface);
+    border: 1px solid var(--wx-line);
+    color: var(--wx-muted);
+    font-size: 10.5px;
+    font-weight: 600;
+}
+.desk-bridge-badge:not(.is-online):hover {
+    border-color: var(--wx-green);
+    color: var(--wx-text);
+}
+.desk-bridge-badge.is-online {
+    background: var(--wx-green-soft);
+    border-color: var(--wx-green-border);
+    color: var(--wx-green-hover);
+}
+.desk-bridge-badge .wx-dot {
+    margin-right: 5px;
+}
+
+.desk-pin-btn {
+    -webkit-app-region: no-drag;
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 5px;
+    background: var(--wx-surface);
+    border: 1px solid var(--wx-line);
+    color: var(--wx-text-2);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    margin-right: 6px;
+}
+.desk-pin-btn:hover {
+    border-color: var(--wx-green);
+    color: var(--wx-text);
+}
+.desk-pin-btn.is-pinned {
+    background: var(--wx-green-soft);
+    border-color: var(--wx-green);
+    color: var(--wx-green-hover);
+}
+.desk-pin-btn .wx-ico-sm {
+    margin-right: 4px;
+    display: inline-flex;
+}
+
+.desk-flow-btn {
+    -webkit-app-region: no-drag;
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 5px;
+    background: var(--wx-surface);
+    border: 1px solid var(--wx-line);
+    color: var(--wx-text-2);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    margin-right: 5px;
+}
+.desk-flow-btn:hover {
+    border-color: var(--wx-green);
+    color: var(--wx-text);
+}
+.desk-flow-btn.is-open {
+    background: var(--wx-green);
+    border-color: var(--wx-green);
+    color: #ffffff;
+}
+.desk-flow-btn .wx-ico-sm {
+    margin-right: 4px;
+    display: inline-flex;
+}
+
+.desk-win-btn {
+    -webkit-app-region: no-drag;
+    width: 24px;
+    height: 22px;
+    border-radius: 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--wx-text-2);
+    cursor: pointer;
+    margin-left: 2px;
+}
+.desk-win-btn:hover {
+    background: var(--wx-rail-hover);
+    color: var(--wx-text);
+}
+.desk-win-btn.is-close:hover {
+    background: var(--wx-danger);
+    color: #ffffff;
+}
+
+.wx-app {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+}
+
+/* 桌面端原生 Chromium 细腻滚动条 */
+::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+::-webkit-scrollbar-thumb {
+    background: rgba(128, 128, 128, 0.28);
+    border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+    background: rgba(128, 128, 128, 0.45);
+}
+
+/* 桌面端隐藏顶栏重复的 Flow 状态徽章（标题栏与左栏已有清晰入口），为 448px 顶栏腾出充足宽度 */
+html.is-desktop-app .wx-flow-badge {
+    display: none !important;
+}
+
+/* 桌面端原生 Chromium 下输入框随 --wx-scale 缩放，避免大字号裁切 */
+.wx-textarea-clip {
+    height: calc(70px * var(--wx-scale, 1));
+}
+textarea.wx-textarea {
+    height: calc(70px * var(--wx-scale, 1)) !important;
+    min-height: calc(70px * var(--wx-scale, 1)) !important;
+    max-height: calc(70px * var(--wx-scale, 1)) !important;
+}
+.wx-input-clip {
+    height: calc(24px * var(--wx-scale, 1));
+    align-items: center;
+}
+input.wx-input,
+input.wx-preset-search {
+    height: calc(24px * var(--wx-scale, 1)) !important;
+    line-height: calc(24px * var(--wx-scale, 1)) !important;
+}

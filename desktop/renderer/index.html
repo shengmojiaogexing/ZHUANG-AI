@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Aurora Studio</title>
+    <script>window.AURORA_TUTORIAL = false;</script>
+    <link rel="stylesheet" href="wechat-v5.css">
+    <link rel="stylesheet" href="lumina/app.css">
+    <link rel="stylesheet" href="desktop.css">
+</head>
+<body class="theme-gray">
+    <div class="desk-titlebar" id="deskTitlebar">
+        <div class="desk-title-left">
+            <span class="desk-app-name">Aurora Studio</span>
+            <div class="desk-bridge-badge" id="deskBridgeBadge" title="本地 Photoshop 桥接连接状态 (127.0.0.1:19876)">
+                <span class="wx-dot" id="deskBridgeDot"></span>
+                <span id="deskBridgeText">等待 PS 桥接</span>
+            </div>
+        </div>
+        <div class="desk-title-right">
+            <div class="desk-flow-btn" id="deskFlowBtn" role="button" tabindex="0" title="侧向展开 / 收起 Flow 工作区">
+                <span class="wx-ico-sm" data-icon="flowDrawer"></span>
+                <span id="deskFlowText">展开 Flow</span>
+            </div>
+            <div class="desk-pin-btn is-pinned" id="deskPinBtn" role="button" tabindex="0" title="点击切换始终置顶于所有应用上方">
+                <span class="wx-ico-sm" data-icon="pin"></span>
+                <span id="deskPinText">已置顶</span>
+            </div>
+            <div class="desk-win-btn" id="deskMinBtn" role="button" tabindex="0" title="最小化">
+                <span class="wx-ico-sm" data-icon="minus"></span>
+            </div>
+            <div class="desk-win-btn is-close" id="deskCloseBtn" role="button" tabindex="0" title="关闭">
+                <span class="wx-ico-sm" data-icon="close"></span>
+            </div>
+        </div>
+    </div>
+    <div class="wx-app">
+        <!-- 微信极简左侧导航栏（纯灰/纯白统一配色） -->
+        <aside class="wx-rail">
+            <div class="wx-rail-top">
+                <div class="wx-avatar-brand" role="button" tabindex="0" data-page="create" title="Aurora Studio">
+                    <svg class="brand-svg" viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                        <rect width="36" height="36" rx="8" fill="#07c160"/>
+                        <g fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M10.5 25.5 18 10.5l7.5 15"/>
+                            <path d="M13.2 21h9.6"/>
+                        </g>
+                    </svg>
+                </div>
+                <nav class="wx-nav">
+                    <div class="wx-nav-item is-active" role="button" tabindex="0" data-page="quick" title="快速（Lumina 三段式工作台：画面 → 意图 → 生成）">
+                        <span class="wx-nav-ico" data-icon="bolt"></span>
+                        <span class="wx-nav-txt">快速</span>
+                    </div>
+                    <div class="wx-nav-item" role="button" tabindex="0" data-page="create" title="生图">
+                        <span class="wx-nav-ico" data-icon="brush"></span>
+                        <span class="wx-nav-txt">生图</span>
+                    </div>
+                    <div class="wx-nav-item" role="button" tabindex="0" data-page="chat" title="对话">
+                        <span class="wx-nav-ico" data-icon="chat"></span>
+                        <span class="wx-nav-txt">对话</span>
+                    </div>
+                    <div class="wx-nav-item" role="button" tabindex="0" data-page="gray" title="一键中性灰（微观匀光 / 光影强化）">
+                        <span class="wx-nav-ico" data-icon="contrast"></span>
+                        <span class="wx-nav-txt">中性灰</span>
+                    </div>
+                    <div class="wx-nav-item" role="button" tabindex="0" data-page="runninghub" title="RunningHub 云端 AI 应用与工作流">
+                        <span class="wx-nav-ico" data-icon="cloudHub"></span>
+                        <span class="wx-nav-txt">RH应用</span>
+                    </div>
+                    <div class="wx-nav-item" role="button" tabindex="0" data-page="comfyui" title="ComfyUI 工作流（支持 SDPPP 实时同步与原生 API JSON）">
+                        <span class="wx-nav-ico" data-icon="workflow"></span>
+                        <span class="wx-nav-txt">Comfy</span>
+                    </div>
+                </nav>
+                <div class="wx-rail-sep hidden" id="railDeskSep"></div>
+                <div class="wx-rail-desk hidden" id="railDeskTools">
+                    <div class="wx-nav-item wx-nav-flow" id="btnRailFlowToggle" role="button" tabindex="0" title="展开 / 收起 Flow 侧展工作区">
+                        <span class="wx-nav-ico" data-icon="flowDrawer"></span>
+                        <span class="wx-nav-txt">Flow</span>
+                        <span class="wx-flow-rail-dot" id="railFlowDot"></span>
+                    </div>
+                </div>
+            </div>
+            <div class="wx-rail-bottom">
+                <div class="wx-nav-item" role="button" tabindex="0" data-page="presets" title="预设整理与自定义">
+                    <span class="wx-nav-ico" data-icon="bookmark"></span>
+                    <span class="wx-nav-txt">预设</span>
+                </div>
+                <div class="wx-nav-item" role="button" tabindex="0" data-page="history" title="历史">
+                    <span class="wx-nav-ico" data-icon="history"></span>
+                    <span class="wx-nav-txt">历史</span>
+                </div>
+                <div class="wx-nav-item" role="button" tabindex="0" data-page="logs" title="后台日志" id="navLogsItem">
+                    <span class="wx-nav-ico" data-icon="terminal"></span>
+                    <span class="wx-nav-txt">日志</span>
+                    <span class="wx-nav-badge hidden" id="navLogErrBadge">0</span>
+                </div>
+                <div class="wx-nav-item" role="button" tabindex="0" data-page="settings" title="设置">
+                    <span class="wx-nav-ico" data-icon="sliders"></span>
+                    <span class="wx-nav-txt">设置</span>
+                </div>
+                <div class="wx-theme-quick" id="btnQuickTheme" role="button" tabindex="0" title="一键循环切换 纯灰 / 纯白 / 暗黑配色">纯灰</div>
+                <div class="wx-ps-pill" id="railPs" title="Photoshop 连接状态">
+                    <span class="wx-dot" id="railPsDot"></span>
+                    <span>PS</span>
+                </div>
+            </div>
+        </aside>
+
+        <!-- 主内容区 -->
+        <main class="wx-main">
+            <!-- 顶部极简栏 -->
+            <header class="wx-topbar">
+                <div class="wx-topbar-left">
+                    <span class="wx-page-title" id="pageTitle">生图</span>
+                    <div class="wx-model-trigger" id="modelTrigger" role="button" tabindex="0" title="点击快速切换渠道与模型">
+                        <span class="wx-dot is-green" id="modelDot"></span>
+                        <span class="wx-model-name" id="topModelName">Flow 智能协作</span>
+                        <span class="wx-chevron" data-icon="chevronDown"></span>
+                    </div>
+                </div>
+                <div class="wx-topbar-right">
+                    <div class="wx-tasks-pill hidden" id="runningTasksPill" role="button" tabindex="0" title="当前并发运行中的生图任务">
+                        <span class="wx-dot is-green"></span>
+                        <span id="runningTasksText">运行中 0</span>
+                    </div>
+                    <div class="wx-flow-badge hidden" id="flowHealthBadge" role="button" tabindex="0" title="点击刷新 Flow 桌面端状态">
+                        <span class="wx-dot" id="flowHealthDot"></span>
+                        <span id="flowHealthText">Flow</span>
+                    </div>
+                    <div class="wx-doc-pill" id="docRefreshBtn" role="button" tabindex="0" title="点击刷新当前 PS 选区">
+                        <span class="wx-doc-text" id="docMetaShort">未读文档</span>
+                        <span class="wx-ico-sm" data-icon="refresh"></span>
+                    </div>
+                </div>
+            </header>
+
+            <!-- 顶部模型快捷切换浮层（支持生图 & 对话） -->
+            <div class="wx-popover wx-model-popover hidden" id="modelPopover"></div>
+
+            <!-- 页面容器 -->
+            <div class="wx-pages">
+                <!-- 1. 生图对话流（微信风格） -->
+                <section class="wx-page" id="page-create">
+                    <div class="wx-setup-bar hidden" id="setupBanner">
+                        <span id="setupText">当前渠道未配置 API Key</span>
+                        <span class="wx-link" role="button" tabindex="0" id="gotoSettingsBtn">去设置</span>
+                    </div>
+
+                    <div class="wx-chat-scroll" id="createScroll">
+                        <div class="wx-chat-inner" id="createMessages"></div>
+                    </div>
+
+                    <!-- 底部一体化内联式输入框 -->
+                    <div class="wx-composer-wrap">
+                        <div class="wx-popover wx-preset-popover hidden" id="presetPopover"></div>
+                        <div class="wx-popover wx-count-popover hidden" id="countPopover"></div>
+                        <div class="wx-popover wx-res-popover hidden" id="resPopover"></div>
+                        <div class="wx-popover wx-aiopts-popover hidden" id="aiOptsPopover"></div>
+
+                        <div class="wx-composer-card" id="createComposerCard">
+                            <div class="wx-ref-strip hidden" id="refStrip"></div>
+
+                            <div class="wx-inline-input-wrap" id="createInputWrap">
+                                <div class="wx-textarea-clip">
+                                    <textarea id="promptInput" class="wx-textarea" uxp-quiet="true" rows="3" maxlength="2000" placeholder="输入生图或修图需求（Ctrl + Enter 发送）"></textarea>
+                                </div>
+                            </div>
+
+                            <div class="wx-inline-bar">
+                                <div class="wx-toolbar-left">
+                                    <div class="wx-tool-btn" id="btnPreset" role="button" tabindex="0" title="预设提示词">
+                                        <span data-icon="smile"></span>
+                                    </div>
+                                    <div class="wx-tool-btn" id="btnRefFile" role="button" tabindex="0" title="添加本地参考图">
+                                        <span data-icon="folder"></span>
+                                    </div>
+                                    <div class="wx-tool-btn" id="btnRefSelection" role="button" tabindex="0" title="抓取当前 PS 选区作为参考图">
+                                        <span data-icon="image"></span>
+                                    </div>
+                                    <div class="wx-tool-btn" id="btnCount" role="button" tabindex="0" title="生图张数">
+                                        <span data-icon="layers"></span>
+                                        <span class="wx-badge-num" id="countBadge">1</span>
+                                    </div>
+                                    <div class="wx-quick-opt-chip" id="btnQuickRes" role="button" tabindex="0" title="点击选择生成清晰度（自动 / 512px / 1K / 2K / 4K / 8K）">
+                                        <span id="quickResLabel">自动</span>
+                                    </div>
+                                    <div class="wx-quick-opt-chip hidden" id="btnQuickAiOpts" role="button" tabindex="0" title="Google AI Studio / Vertex AI 生成参数（比例 / 背景 / 思考 / 联网搜图 / 停止词）">
+                                        <span class="wx-dot" id="quickAiOptsDot"></span>
+                                        <span id="quickAiOptsLabel">参数</span>
+                                    </div>
+                                    <div class="wx-quick-opt-chip" id="btnQuickColorMatch" role="button" tabindex="0" title="点击切换回贴时是否自动融合校色">
+                                        <span class="wx-dot" id="quickColorMatchDot"></span>
+                                        <span>校色</span>
+                                    </div>
+                                    <div class="wx-flow-mode-chip hidden" id="flowModeChip" role="button" tabindex="0" title="点击切换：自动判定 / 强制传选区 / 仅文字续改">
+                                        <span id="flowModeLabel">自动·选区</span>
+                                    </div>
+                                </div>
+                                <div class="wx-toolbar-right">
+                                    <div class="wx-tool-btn wx-polish-btn" id="btnPolishPrompt" role="button" tabindex="0" title="AI 提示词润色（优化当前描述；空输入且连接 PS 时可根据当前选区自动生成修图提示词）">
+                                        <span data-icon="polish"></span>
+                                    </div>
+                                    <div class="wx-tool-btn" id="btnClearCreate" role="button" tabindex="0" title="清空当前记录">
+                                        <span data-icon="trash"></span>
+                                    </div>
+                                    <div class="wx-send-btn" id="runBtn" role="button" tabindex="0">
+                                        <span id="runLabel">发送</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="wx-composer-foot">
+                            <div class="wx-composer-foot-left">
+                                <span class="wx-foot-hint" id="createFootHint">自动回贴原选区 · 独立蒙版</span>
+                                <span class="wx-undo-polish hidden" id="btnUndoPolish" role="button" tabindex="0" title="恢复润色前的原始提示词">撤销润色</span>
+                            </div>
+                            <span class="wx-foot-hint" id="createKeyHint">Ctrl + Enter</span>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 2. 视觉与修图对话（微信风格） -->
+                <section class="wx-page" id="page-chat">
+                    <div class="wx-setup-bar hidden" id="chatChannelBanner">
+                        <span id="chatBannerText">当前渠道「Flow 本地」仅支持生图，请切换支持对话的渠道</span>
+                        <span class="wx-link" id="chatGotoSettingsBtn" role="button" tabindex="0">去设置切换</span>
+                    </div>
+                    <div class="wx-chat-scroll" id="chatScroll">
+                        <div class="wx-chat-inner" id="chatMessages"></div>
+                    </div>
+
+                    <div class="wx-composer-wrap">
+                        <div class="wx-composer-card" id="chatComposerCard">
+                            <div class="wx-inline-input-wrap" id="chatInputWrap">
+                                <div class="wx-textarea-clip">
+                                    <textarea id="chatInput" class="wx-textarea" uxp-quiet="true" rows="3" maxlength="2500" placeholder="问修图、配色、光影或生成提示词（Ctrl + Enter 发送）"></textarea>
+                                </div>
+                            </div>
+
+                            <div class="wx-inline-bar">
+                                <div class="wx-toolbar-left">
+                                    <div class="wx-toggle-chip is-on" id="chatVisionToggle" role="button" tabindex="0" title="发送消息时附带当前 PS 选区画面">
+                                        <span class="wx-ico-sm" data-icon="eye"></span>
+                                        <span>带选区画面</span>
+                                    </div>
+                                </div>
+                                <div class="wx-toolbar-right">
+                                    <div class="wx-tool-btn" id="btnClearChat" role="button" tabindex="0" title="清空对话记忆">
+                                        <span data-icon="trash"></span>
+                                    </div>
+                                    <div class="wx-send-btn" id="chatSendBtn" role="button" tabindex="0">
+                                        <span id="chatSendLabel">发送</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="wx-composer-foot">
+                            <span class="wx-foot-hint">记住最近 8 轮对话</span>
+                            <span class="wx-foot-hint" id="chatKeyHint">Ctrl + Enter</span>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 3. 一键中性灰（融合蛋挞 TartTone 引擎） -->
+                <section class="wx-page wx-scroll-page" id="page-gray"></section>
+
+                <!-- 3.5 RunningHub 云端 AI 应用工作台 -->
+                <section class="wx-page wx-scroll-page" id="page-runninghub"></section>
+
+                <!-- 3.6 ComfyUI 工作流工作台（SDPPP + 原生 API 双模） -->
+                <section class="wx-page wx-scroll-page" id="page-comfyui"></section>
+
+                <!-- 3.7 快速 · Lumina 原版三段式工作台（画面 → 意图 → 生成） -->
+                <section class="wx-page wx-scroll-page is-active" id="page-quick" data-theme="dark" data-accent="green">
+                    <main class="flow" id="lqFlow">
+
+                        <!-- ========== STEP 1 · 锁定输入画面与参考图 ========== -->
+                        <section class="step" id="lqStepSource" aria-label="步骤一：锁定画面">
+                            <div class="step-head">
+                                <div class="step-label">
+                                    <span class="step-num is-active">1</span>
+                                    <span class="step-title">画面</span>
+                                </div>
+                                <span class="step-meta" id="lqDocSpecMeta">检测中…</span>
+                            </div>
+
+                            <div class="card source-card" id="lqSourceCard">
+                                <div class="source-main">
+                                    <button type="button" class="source-thumb-btn" id="lqCaptureThumb" title="点击抓取并预览当前选区画面">
+                                        <img id="lqSourceThumbImg" class="source-thumb-img" alt="当前选区预览" hidden>
+                                        <svg id="lqSourceThumbPlaceholder" class="ic ic-18 source-thumb-empty" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <rect x="3" y="3" width="18" height="18" rx="3" stroke-dasharray="3 3"/>
+                                            <circle cx="9" cy="9" r="1.4"/>
+                                            <path d="M21 15l-4.5-4.5L7 20"/>
+                                        </svg>
+                                    </button>
+
+                                    <div class="source-info">
+                                        <div class="source-scope" id="lqSourceScope">检测 Photoshop 文档…</div>
+                                        <div class="source-doc" id="lqSourceDocName">打开文档并框选要修的区域</div>
+                                    </div>
+
+                                    <div class="source-ops">
+                                        <button type="button" class="icon-btn is-sm" id="lqSyncSource" aria-label="刷新选区" title="刷新文档与选区">
+                                            <svg class="ic ic-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+                                                <path d="M3 3v5h5"/>
+                                                <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>
+                                                <path d="M16 16h5v5"/>
+                                            </svg>
+                                        </button>
+                                        <input type="file" id="lqRefFileInput" accept="image/*" multiple hidden>
+                                    </div>
+                                </div>
+
+                                <div class="ref-section">
+                                    <div class="ref-toolbar">
+                                        <div class="ref-toolbar-left">
+                                            <span class="ref-label">参考图</span>
+                                            <span class="ref-count" id="lqRefCountMeta">0/3</span>
+                                        </div>
+                                        <div class="ref-toolbar-ops">
+                                            <button type="button" class="pill-btn is-accent-pill" id="lqGrabRefSelection" title="直接抓取 Photoshop 当前画布框选区域（未框选则抓整画布）作为参考图">
+                                                <svg class="ic ic-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                    <path d="M5 3H3v2M21 5V3h-2M3 19v2h2M19 21h2v-2"/>
+                                                    <rect x="7" y="7" width="10" height="10" rx="1.5" stroke-dasharray="2.5 2"/>
+                                                </svg>
+                                                <span id="lqGrabRefLabel">抓框选区域</span>
+                                            </button>
+                                            <button type="button" class="pill-btn" id="lqAddRef" title="从电脑上传参考图（也支持拖拽或 Ctrl+V 粘贴）">
+                                                <svg class="ic ic-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                    <line x1="12" y1="5" x2="12" y2="19"/>
+                                                    <line x1="5" y1="12" x2="19" y2="12"/>
+                                                </svg>
+                                                <span>本地图</span>
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <div class="ref-empty-hint" id="lqRefEmptyHint">可抓画布框选的区域作为参考图，也支持拖入或粘贴</div>
+                                    <div class="ref-bar" id="lqRefStrip" hidden></div>
+
+                                    <div class="mask-section" id="lqMaskSection">
+                                        <div class="ref-toolbar">
+                                            <div class="ref-toolbar-left">
+                                                <span class="ref-label">蒙版（局部重绘）</span>
+                                                <span class="ref-count" id="lqMaskStateMeta">未启用</span>
+                                            </div>
+                                            <div class="ref-toolbar-ops">
+                                                <button type="button" class="pill-btn" id="lqMaskPick" title="导入一张与选区同尺寸的黑白蒙版：白色重绘，黑色保持原样">导入蒙版</button>
+                                                <button type="button" class="pill-btn" id="lqMaskClear" hidden title="移除当前蒙版">清除</button>
+                                                <input type="file" id="lqMaskFileInput" accept="image/*" hidden>
+                                            </div>
+                                        </div>
+                                        <div class="ref-empty-hint" id="lqMaskHint">白色区域重绘、黑色区域保留原样，适合香蕉3 这类多图输入模型做局部精修</div>
+                                        <div class="ref-bar" id="lqMaskPreviewBar" hidden></div>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+
+                        <!-- ========== STEP 2 · 设定意图、原版预设库与滑块参数 ========== -->
+                        <section class="step" id="lqStepIntent" aria-label="步骤二：设定意图">
+                            <div class="step-head">
+                                <div class="step-label">
+                                    <span class="step-num is-active">2</span>
+                                    <span class="step-title">意图</span>
+                                </div>
+                                <button type="button" class="link-btn is-accent" id="lqOpenPresets">
+                                    <span>预设库</span>
+                                    <span class="preset-count-pill" id="lqPresetTotalBadge">38</span>
+                                </button>
+                            </div>
+
+                            <div class="card intent-card" id="lqIntentCard">
+                                <div class="cat-rail" id="lqCategoryRail" role="tablist" aria-label="预设分类"></div>
+                                <div class="preset-rail" id="lqPresetRail" role="radiogroup" aria-label="选择修图预设"></div>
+
+                                <div class="prompt-head" id="lqPromptHead">
+                                    <div class="prompt-head-left">
+                                        <span class="prompt-mode-tag" id="lqPromptModeTag">自由输入</span>
+                                    </div>
+                                    <div class="prompt-head-ops">
+                                        <button type="button" class="mini-btn is-xs" id="lqFreeMode" hidden title="脱离当前预设，回到自由输入">自由输入</button>
+                                        <button type="button" class="mini-btn is-xs" id="lqToggleParamView" hidden title="在滑块参数视图与提示词原文之间切换">
+                                            <span id="lqParamViewBtnText">原文</span>
+                                        </button>
+                                        <button type="button" class="mini-btn is-xs" id="lqImportPresetsBtn" title="从 JSON 文件或粘贴内容导入到快速预设的「自定义」分类">导入预设</button>
+                                        <button type="button" class="mini-btn is-xs" id="lqSavePresetBtn" title="把当前提示词与参数一键存为「预设整理」里的预设">存为预设</button>
+                                        <button type="button" class="mini-btn is-xs is-muted" id="lqClearPrompt" title="清空当前输入内容">清空</button>
+                                    </div>
+                                </div>
+
+                                <div class="param-panel" id="lqParamPanel" hidden>
+                                    <div class="pd-fields" id="lqParamFieldsBox" hidden></div>
+                                    <div class="pd-sliders-head" id="lqParamSlidersHead" hidden>
+                                        <span class="pd-sliders-summary" id="lqParamSlidersSummary"></span>
+                                        <span class="pd-sliders-tip">点数值可一键关/开</span>
+                                    </div>
+                                    <div class="pd-sliders" id="lqParamSlidersBox" hidden></div>
+                                    <div class="pd-extra-wrap" id="lqExtraPromptWrap">
+                                        <label for="lqExtraPromptInput" class="pd-extra-label">补充提示词（可选 · 自动追加至本次生成）</label>
+                                        <textarea id="lqExtraPromptInput" class="pd-extra-input" rows="2"
+                                                  placeholder="调完滑块后如需额外补充要求，直接写在这里（自动保存）…" spellcheck="false"></textarea>
+                                    </div>
+                                    <div class="pd-preview-bar">
+                                        <button type="button" class="pd-preview-toggle" id="lqToggleCompiledPreview" aria-expanded="false" title="查看本次实际发送给 AI 模型的最终完整提示词（零隐藏改写）">查看实发指令 ▾</button>
+                                        <button type="button" class="pd-preview-copy" id="lqCopyCompiledPrompt" hidden title="复制本次实发给 AI 的完整提示词">复制</button>
+                                    </div>
+                                    <div class="pd-preview-wrap" id="lqCompiledPreviewWrap" hidden>
+                                        <pre class="pd-preview-text" id="lqCompiledPreviewText"></pre>
+                                    </div>
+                                    <div class="pd-memory" id="lqParamMemoryBar" hidden>
+                                        <button type="button" class="pd-memory-btn" id="lqRestorePresetDefaults" title="清除本预设已记住的滑块微调，恢复出厂默认值">
+                                            <svg class="ic ic-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                <polyline points="1 4 1 10 7 10"/>
+                                                <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>
+                                            </svg>
+                                            <span>还原预设默认值</span>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div class="prompt-editor-wrap" id="lqPromptEditorWrap">
+                                    <label for="lqPromptInput" class="sr-only">修图描述</label>
+                                    <textarea id="lqPromptInput" class="prompt-input" rows="5"
+                                              placeholder="直接输入你想修改的内容（支持粘贴参考图、Ctrl+Enter 生成，打字自动保存防丢失）…" spellcheck="false"></textarea>
+                                </div>
+
+                                <div class="chips-bar" id="lqChipsBar" hidden></div>
+
+                                <div class="sys-instr-wrap" id="lqSysInstrWrap" hidden>
+                                    <label for="lqSysInstrInput" class="sys-instr-label">系统指令 (System instructions · 可选风格与规则约束)</label>
+                                    <textarea id="lqSysInstrInput" class="sys-instr-input" rows="2"
+                                              placeholder="例如：保持低饱和高级商业摄影影调，严禁添加任何文字与水印…" spellcheck="false"></textarea>
+                                </div>
+
+                                <div class="intent-foot">
+                                    <div class="intent-foot-left">
+                                        <button type="button" class="mini-btn" id="lqToggleChips" aria-expanded="false">
+                                            <svg class="ic ic-13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                <path d="M4 7h16M4 12h10M4 17h7"/>
+                                            </svg>
+                                            <span>常用词</span>
+                                        </button>
+                                        <button type="button" class="mini-btn" id="lqToggleSysInstr" aria-expanded="false" title="设置系统级风格与语气指令 (System instructions)">
+                                            <svg class="ic ic-13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                <path d="M12 20h9"/>
+                                                <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/>
+                                            </svg>
+                                            <span>指令</span>
+                                            <span class="mini-dot" id="lqSysInstrDot" hidden></span>
+                                        </button>
+                                        <span class="prompt-char-count" id="lqPromptCharCount"></span>
+                                    </div>
+                                    <div class="intent-foot-right">
+                                        <button type="button" class="mini-btn is-muted" id="lqRevertPolish" hidden>还原</button>
+                                        <button type="button" class="mini-btn is-accent" id="lqPolishPrompt" title="AI 将口语润色为专业修图指令">
+                                            <svg class="ic ic-13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/>
+                                            </svg>
+                                            <span id="lqPolishBtnText">AI 润色</span>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+
+                        <!-- ========== STEP 3 · 规格与生成 ========== -->
+                        <section class="step" id="lqStepGenerate" aria-label="步骤三：生成">
+                            <div class="step-head">
+                                <div class="step-label">
+                                    <span class="step-num is-active">3</span>
+                                    <span class="step-title">生成</span>
+                                </div>
+                                <button type="button" class="link-btn step-meta-btn" id="lqSpecSummaryMeta" title="点击配置渠道与 API Key"></button>
+                            </div>
+
+                            <div class="channel-model-grid">
+                                <label class="spec-cell">
+                                    <span class="spec-k">渠道</span>
+                                    <select id="lqImageProvider" class="spec-select" aria-label="生图渠道"></select>
+                                </label>
+                                <div class="spec-cell spec-cell-model">
+                                    <div class="spec-k-row">
+                                        <label class="spec-k" for="lqImageModel">模型</label>
+                                        <button type="button" class="spec-probe-btn" id="lqProbeModels" title="测连通并实时拉取当前渠道可用模型">探测</button>
+                                    </div>
+                                    <select id="lqImageModel" class="spec-select" aria-label="图像模型"></select>
+                                </div>
+                            </div>
+
+                            <div class="spec-grid-3" id="lqSpecTierGrid">
+                                <label class="spec-cell">
+                                    <span class="spec-k">画质</span>
+                                    <select id="lqResolution" class="spec-select" aria-label="输出画质">
+                                        <option value="auto">自动</option>
+                                        <option value="1K">1K</option>
+                                        <option value="2K">2K</option>
+                                        <option value="4K">4K</option>
+                                        <option value="8K">8K</option>
+                                    </select>
+                                </label>
+                                <label class="spec-cell">
+                                    <span class="spec-k">比例</span>
+                                    <select id="lqAspectRatio" class="spec-select" aria-label="目标比例">
+                                        <option value="auto">跟随选区</option>
+                                        <option value="model">模型自动</option>
+                                        <option value="1:1">1:1</option>
+                                        <option value="4:5">4:5</option>
+                                        <option value="5:4">5:4</option>
+                                        <option value="3:4">3:4</option>
+                                        <option value="4:3">4:3</option>
+                                        <option value="2:3">2:3</option>
+                                        <option value="3:2">3:2</option>
+                                        <option value="9:16">9:16</option>
+                                        <option value="16:9">16:9</option>
+                                        <option value="21:9">21:9</option>
+                                    </select>
+                                </label>
+                                <label class="spec-cell" id="lqThinkLevelCell">
+                                    <span class="spec-k">思考</span>
+                                    <select id="lqThinkingLevel" class="spec-select" aria-label="思考深度">
+                                        <option value="minimal">极简(保守)</option>
+                                        <option value="medium" selected>中(推荐)</option>
+                                        <option value="high">高</option>
+                                    </select>
+                                </label>
+                            </div>
+
+                            <div class="nb3-bg-box is-inline" id="lqBgModeWrap" role="radiogroup" aria-label="背景模式">
+                                <span class="spec-k">背景</span>
+                                <div class="bg-seg" id="lqBgModeGroup">
+                                    <button type="button" class="bg-seg-btn is-active" data-bg-mode="auto" role="radio" aria-checked="true">自动</button>
+                                    <button type="button" class="bg-seg-btn" data-bg-mode="opaque" role="radio" aria-checked="false">实底</button>
+                                    <button type="button" class="bg-seg-btn" data-bg-mode="transparent" role="radio" aria-checked="false">透明</button>
+                                </div>
+                            </div>
+
+                            <div class="batch-bar" id="lqBatchBar" title="单次并行生成多张候选图（1–8 张），请点选数字或拖动滑块调整">
+                                <div class="batch-head">
+                                    <span class="spec-k">出图张数</span>
+                                    <div class="batch-quick" id="lqBatchQuickGroup" role="group" aria-label="快捷出图张数">
+                                        <button type="button" class="batch-chip" data-batch="1">1</button>
+                                        <button type="button" class="batch-chip is-active" data-batch="2">2</button>
+                                        <button type="button" class="batch-chip" data-batch="4">4</button>
+                                    </div>
+                                    <span class="batch-val" id="lqValBatchCount" aria-live="polite">2 张</span>
+                                </div>
+                                <input type="range" id="lqRngBatchCount" class="pd-range" min="1" max="8" step="1" value="2" aria-label="出图张数">
+                            </div>
+
+                            <div class="engine-more" id="lqEngineMoreWrap">
+                                <button type="button" class="engine-more-btn" id="lqToggleEngineMore" aria-expanded="false">
+                                    <span class="engine-more-title">输出与联网工具</span>
+                                    <span class="engine-more-summary" id="lqEngineMoreSummary">图文 · 联网关</span>
+                                    <svg class="ic ic-12 engine-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <polyline points="6 9 12 15 18 9"/>
+                                    </svg>
+                                </button>
+
+                                <div class="engine-more-panel" id="lqEngineMorePanel" hidden>
+                                    <div class="em-row">
+                                        <span class="em-label">输出格式</span>
+                                        <div class="segmented" id="lqOutputFmtGroup" role="radiogroup" aria-label="输出格式">
+                                            <button type="button" class="seg-btn is-active" data-out-fmt="text_image" role="radio" aria-checked="true">图文并茂</button>
+                                            <button type="button" class="seg-btn" data-out-fmt="image_only" role="radio" aria-checked="false">仅图片</button>
+                                        </div>
+                                    </div>
+
+                                    <div class="em-row">
+                                        <div>
+                                            <div class="em-label">Google 搜索联网</div>
+                                            <div class="em-sub">检索实时世界事实与信息参考</div>
+                                        </div>
+                                        <label class="cm-toggle">
+                                            <input type="checkbox" id="lqChkGoogleSearch">
+                                            <span class="switch-track"></span>
+                                        </label>
+                                    </div>
+                                    <div class="em-row">
+                                        <div>
+                                            <div class="em-label">Google 图像搜索</div>
+                                            <div class="em-sub">检索真实视觉参考图辅助生成</div>
+                                        </div>
+                                        <label class="cm-toggle">
+                                            <input type="checkbox" id="lqChkImageSearch">
+                                            <span class="switch-track"></span>
+                                        </label>
+                                    </div>
+
+                                    <div class="em-stop-block">
+                                        <label class="em-label" for="lqStopSeqInput">停止词序列 (Stop sequences · 回车添加)</label>
+                                        <div class="stop-input-row">
+                                            <input type="text" id="lqStopSeqInput" class="input input-sm" placeholder="输入停止词后按 Enter 添加…" autocomplete="off">
+                                            <button type="button" class="ghost-btn is-xs" id="lqAddStopSeq">添加</button>
+                                        </div>
+                                        <div class="stop-tags" id="lqStopTagsList" hidden></div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="gen-error-card" id="lqGenErrorCard" role="alert" hidden>
+                                <div class="gen-error-body">
+                                    <div class="gen-error-title" id="lqGenErrorTitle">出图未完成</div>
+                                    <div class="gen-error-text" id="lqGenErrorText"></div>
+                                </div>
+                                <button type="button" class="icon-btn is-sm" id="lqDismissGenError" aria-label="关闭错误提示" title="关闭提示">×</button>
+                            </div>
+
+                            <button type="button" class="primary-btn" id="lqGenerate">
+                                <svg class="ic ic-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+                                </svg>
+                                <span id="lqGenerateLabel">开始生成</span>
+                                <kbd class="kbd-hint" id="lqKbdHint">Ctrl↵</kbd>
+                            </button>
+
+                            <div class="job-queue-wrap" id="lqProgressCard" hidden>
+                                <div class="job-queue-head" id="lqJobQueueHead">
+                                    <span class="job-queue-title" id="lqJobQueueTitle">正在后台运行 · 1 个任务</span>
+                                    <button type="button" class="cancel-link" id="lqCancelAllJobs" hidden>全部取消</button>
+                                </div>
+                                <div class="job-queue-list" id="lqJobQueueList"></div>
+                            </div>
+                        </section>
+
+                        <!-- ========== STEP 4 · 验收并回贴（成图后出现） ========== -->
+                        <section class="step step-result" id="lqStepApply" hidden aria-label="步骤四：验收并回贴">
+                            <div class="step-head">
+                                <div class="step-label">
+                                    <span class="step-num is-done">4</span>
+                                    <span class="step-title">验收并回贴</span>
+                                    <span class="result-count-pill" id="lqResultCountBadge" hidden>共 2 张</span>
+                                    <span class="result-fresh-pill" id="lqResultFreshTag" hidden>待回贴</span>
+                                </div>
+                                <div class="step-head-right">
+                                    <span class="step-meta" id="lqResultMeta"></span>
+                                    <button type="button" class="link-btn" id="lqDismissResult" title="折叠为单行恢复条，随时可重新展开">收起</button>
+                                </div>
+                            </div>
+
+                            <div class="card apply-card" id="lqApplyCard">
+                                <div class="result-owner-bar" id="lqResultOwnerBar">
+                                    <div class="result-owner-left">
+                                        <div class="result-owner-top">
+                                            <span class="result-owner-doc" id="lqResultOwnerDoc">当前画布</span>
+                                            <span class="result-channel-pill" id="lqResultOwnerChannel" hidden>官方 AI Studio</span>
+                                        </div>
+                                        <span class="result-owner-meta" id="lqResultOwnerMeta"></span>
+                                    </div>
+                                    <span class="result-status-pill" id="lqResultStatusPill">待回贴</span>
+                                </div>
+
+                                <div class="result-gallery-wrap" id="lqResultGalleryWrap" hidden>
+                                    <div class="result-gallery-bar">
+                                        <span class="result-gallery-label" id="lqResultGalleryLabel">多图结果 · 正在查看第 1 / 2 张</span>
+                                        <div class="result-gallery-nav">
+                                            <button type="button" class="gallery-nav-btn" id="lqPrevCand" aria-label="上一张" title="上一张">‹</button>
+                                            <button type="button" class="gallery-nav-btn" id="lqNextCand" aria-label="下一张" title="下一张">›</button>
+                                        </div>
+                                    </div>
+                                    <div class="layers-strip" id="lqResultLayersStrip"></div>
+                                </div>
+
+                                <div class="stage-wrap">
+                                    <div class="stage" id="lqResultStage" tabindex="0" role="button" aria-label="单击放大预览，长按对比原图" title="单击放大 · 长按对比原图">
+                                        <img id="lqResultImgAfter" class="stage-img" alt="AI 生成成图">
+                                        <img id="lqResultImgBefore" class="stage-img is-before" alt="原始选区画面">
+                                        <span class="stage-index-badge" id="lqStageIndexBadge" hidden>第 1 / 2 张</span>
+                                        <span class="stage-compare-badge" id="lqStageCompareBadge">原图对比</span>
+                                        <button type="button" class="stage-nav-btn is-prev" id="lqStagePrev" hidden aria-label="上一张" title="上一张">‹</button>
+                                        <button type="button" class="stage-nav-btn is-next" id="lqStageNext" hidden aria-label="下一张" title="下一张">›</button>
+                                    </div>
+                                    <div class="stage-toolbar">
+                                        <div class="segmented" role="tablist" aria-label="对比视图">
+                                            <button type="button" class="seg-btn is-active" id="lqViewAfter" role="tab" aria-selected="true">成图</button>
+                                            <button type="button" class="seg-btn" id="lqViewBefore" role="tab" aria-selected="false">原图</button>
+                                        </div>
+                                        <span class="cm-live-badge" id="lqCmLiveBadge">按住画面对比</span>
+                                    </div>
+                                </div>
+
+                                <div class="apply-tuning">
+                                    <div class="cm-row">
+                                        <label class="cm-toggle">
+                                            <input type="checkbox" id="lqChkColorMatch">
+                                            <span class="switch-track"></span>
+                                            <span class="cm-toggle-text">融合校色</span>
+                                        </label>
+                                        <div class="cm-controls" id="lqCmControls" hidden>
+                                            <select id="lqSelColorMethod" class="mini-select" aria-label="校色算法">
+                                                <option value="wavelet">低频保纹理</option>
+                                                <option value="reinhard">整体色调</option>
+                                            </select>
+                                            <input type="range" id="lqRngColorStrength" class="mini-range" min="0" max="100" step="5" value="85" aria-label="融合校色强度">
+                                            <span class="cm-pct" id="lqValColorStrength">85%</span>
+                                        </div>
+                                    </div>
+
+                                    <div class="apply-select-row">
+                                        <label class="spec-cell">
+                                            <span class="spec-k">贴合</span>
+                                            <select id="lqSelFitMode" class="spec-select" aria-label="防拉伸贴合策略">
+                                                <option value="smart">智能防拉伸</option>
+                                                <option value="stretch">铺满选区</option>
+                                                <option value="fit">等比居中</option>
+                                            </select>
+                                        </label>
+                                        <label class="spec-cell">
+                                            <span class="spec-k">蒙版</span>
+                                            <select id="lqSelMaskMode" class="spec-select" aria-label="自动图层蒙版">
+                                                <option value="revealAll">白色蒙版</option>
+                                                <option value="hideAll">黑色蒙版</option>
+                                                <option value="none">不加蒙版</option>
+                                            </select>
+                                        </label>
+                                    </div>
+                                </div>
+
+                                <div class="apply-actions" id="lqApplyActions">
+                                    <button type="button" class="primary-btn is-sm is-group-cta" id="lqPlaceAllLayers" hidden title="将全部成图一次性打包置入顶层同一个 Photoshop 图层组">
+                                        <svg class="ic ic-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+                                        </svg>
+                                        <span id="lqPlaceAllLabel">放进图层组</span>
+                                    </button>
+                                    <div class="apply-actions-sub" id="lqApplyActionsSub">
+                                        <button type="button" class="primary-btn is-sm" id="lqPlaceResult">
+                                            <svg class="ic ic-15" id="lqPlaceIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                <polyline points="20 6 9 17 4 12"/>
+                                            </svg>
+                                            <span id="lqPlaceLabel">回贴到图层</span>
+                                        </button>
+                                        <button type="button" class="ghost-btn" id="lqOpenNewDoc" title="作为独立新画布打开">新画布</button>
+                                        <button type="button" class="ghost-btn" id="lqRetry" title="按当前参数重新生成">重试</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+                    </main>
+
+                    <div class="toast" id="lqToast" role="status" aria-live="polite" hidden></div>
+                </section>
+
+                <!-- 4. 预设整理中心 -->
+                <section class="wx-page wx-scroll-page" id="page-presets"></section>
+
+                <!-- 5. 历史画廊 -->
+                <section class="wx-page wx-scroll-page" id="page-history"></section>
+
+                <!-- 6. 后台日志 -->
+                <section class="wx-page" id="page-logs"></section>
+
+                <!-- 7. 极简设置 -->
+                <section class="wx-page wx-scroll-page" id="page-settings"></section>
+            </div>
+        </main>
+    </div>
+
+    <div class="wx-toast" id="toast" role="status" aria-live="polite"></div>
+    <div class="wx-modal-root" id="modalRoot"></div>
+
+    <script src="js/logger.js"></script>
+    <script src="js/icons.js"></script>
+    <script src="js/ring-presets.js"></script>
+    <script src="js/data.js"></script>
+
+    <script src="lib/core.js"></script>
+    <script src="lib/model-config.js"></script>
+    <script src="lib/provider-api.js"></script>
+    <script src="lib/image-generate.js"></script>
+    <script src="lib/chat-service.js"></script>
+    <script src="lib/runninghub-service.js"></script>
+    <script src="lib/comfyui-service.js"></script>
+    <script src="js/store.js"></script>
+    <script src="js/workflow-pages.js"></script>
+    <script src="desktop-bridge.js"></script>
+    <script src="lumina/panel.js"></script>
+    <script src="js/app.js"></script>
+    <script src="js/tour.js"></script>
+</body>
+</html>
