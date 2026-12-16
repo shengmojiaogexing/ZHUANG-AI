@@ -3952,11 +3952,13 @@
 
         host.innerHTML =
             '<div class="wx-pm-source-bar">' +
-                '<span class="wx-pm-source-tag">快速界面预设来源</span>' +
-                '<span class="wx-pm-source-item">NB3插件🐧群 <strong class="wx-pm-source-copy" data-copy="329123597" role="button" title="点击复制群号">329123597</strong></span>' +
-                '<span class="wx-pm-source-sep">·</span>' +
-                '<span class="wx-pm-source-item">快速预设作者 <strong class="wx-pm-source-copy" data-copy="1040288024" role="button" title="点击复制 QQ 号">1040288024</strong></span>' +
-                '<span class="wx-pm-source-home" id="pmHomeBtn" role="button" title="打开作者主页">我的主页 →</span>' +
+                '<div class="wx-pm-source-left">' +
+                    '<span class="wx-pm-source-tag">快速界面预设来源</span>' +
+                    '<span class="wx-pm-source-item">NB3插件 QQ 群 <strong class="wx-pm-source-copy" data-copy="329123597" role="button" title="点击复制群号">329123597</strong></span>' +
+                    '<span class="wx-pm-source-sep">·</span>' +
+                    '<span class="wx-pm-source-item">快速预设作者 <strong class="wx-pm-name">RED</strong>（QQ <strong class="wx-pm-source-copy" data-copy="1040288024" role="button" title="点击复制 QQ 号">1040288024</strong>）</span>' +
+                '</div>' +
+                '<span class="wx-pm-source-home" id="pmHomeBtn" role="button" title="打开软件作者主页">我的主页 →</span>' +
             '</div>' +
             editorCardHtml +
             '<div class="wx-card">' +

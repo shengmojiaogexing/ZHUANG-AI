@@ -2519,6 +2519,13 @@ body.theme-dark .wx-ai-box select.wx-wf-select {
     font-weight: 600;
     font-size: calc(10px * var(--wx-scale));
 }
+.wx-pm-source-left {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
 .wx-pm-source-item {
     white-space: nowrap;
 }
@@ -2526,17 +2533,23 @@ body.theme-dark .wx-ai-box select.wx-wf-select {
     font-weight: 600;
     color: var(--wx-text);
     font-variant-numeric: tabular-nums;
+}
+.wx-pm-source-item strong.wx-pm-source-copy {
     cursor: pointer;
 }
-.wx-pm-source-item strong:hover {
+.wx-pm-source-item strong.wx-pm-source-copy:hover {
     color: var(--wx-green);
     text-decoration: underline;
+}
+.wx-pm-source-item .wx-pm-name {
+    color: var(--wx-green);
 }
 .wx-pm-source-sep {
     color: var(--wx-line);
 }
 .wx-pm-source-home {
     margin-left: auto;
+    flex-shrink: 0;
     padding: 2px 9px;
     border-radius: 999px;
     border: 1px solid var(--wx-green);
