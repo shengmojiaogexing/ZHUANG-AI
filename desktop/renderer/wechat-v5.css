@@ -2495,6 +2495,63 @@ body.theme-dark .wx-ai-box select.wx-wf-select {
 }
 
 /* ---------------- 预设整理管理页 ---------------- */
+/* 快速界面预设来源条 */
+.wx-pm-source-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px;
+    margin-bottom: 8px;
+    border-radius: 8px;
+    border: 1px solid var(--wx-line);
+    background: rgba(52, 211, 153, 0.08);
+    font-size: calc(11px * var(--wx-scale));
+    color: var(--wx-text-2);
+    line-height: 1.5;
+}
+.wx-pm-source-tag {
+    flex-shrink: 0;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--wx-green);
+    color: #FFFFFF;
+    font-weight: 600;
+    font-size: calc(10px * var(--wx-scale));
+}
+.wx-pm-source-item {
+    white-space: nowrap;
+}
+.wx-pm-source-item strong {
+    font-weight: 600;
+    color: var(--wx-text);
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+}
+.wx-pm-source-item strong:hover {
+    color: var(--wx-green);
+    text-decoration: underline;
+}
+.wx-pm-source-sep {
+    color: var(--wx-line);
+}
+.wx-pm-source-home {
+    margin-left: auto;
+    padding: 2px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--wx-green);
+    color: var(--wx-green);
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.wx-pm-source-home:hover {
+    background: var(--wx-green);
+    color: #FFFFFF;
+}
+body.theme-dark .wx-pm-source-bar {
+    background: rgba(52, 211, 153, 0.1);
+}
 .wx-pm-editor-grid {
     display: flex;
     align-items: center;

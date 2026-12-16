@@ -3879,6 +3879,9 @@
     }
 
 
+    /* 作者主页地址：预设整理页右上「我的主页 →」入口 */
+    var HOME_PAGE_URL = 'https://www.zero-ai.cloud/';
+
     function renderPresetsPage() {
         var host = $('page-presets');
         if (!host) return;
@@ -3948,6 +3951,13 @@
         }
 
         host.innerHTML =
+            '<div class="wx-pm-source-bar">' +
+                '<span class="wx-pm-source-tag">快速界面预设来源</span>' +
+                '<span class="wx-pm-source-item">NB3插件🐧群 <strong class="wx-pm-source-copy" data-copy="329123597" role="button" title="点击复制群号">329123597</strong></span>' +
+                '<span class="wx-pm-source-sep">·</span>' +
+                '<span class="wx-pm-source-item">快速预设作者 <strong class="wx-pm-source-copy" data-copy="1040288024" role="button" title="点击复制 QQ 号">1040288024</strong></span>' +
+                '<span class="wx-pm-source-home" id="pmHomeBtn" role="button" title="打开作者主页">我的主页 →</span>' +
+            '</div>' +
             editorCardHtml +
             '<div class="wx-card">' +
                 '<div class="wx-card-head">' +
@@ -3980,6 +3990,22 @@
 
         bindInputShells(host);
         renderPresetsListOnly(host);
+
+        var sourceBar = host.querySelector('.wx-pm-source-bar');
+        if (sourceBar) {
+            sourceBar.addEventListener('click', function (ev) {
+                var t = ev.target;
+                var copyEl = (t && t.closest) ? t.closest('[data-copy]') : null;
+                if (copyEl) {
+                    var txt = copyEl.getAttribute('data-copy') || '';
+                    copyTextSafe(txt).then(function (ok) {
+                        toast(ok ? ('已复制：' + txt) : '复制失败，请手动选择');
+                    });
+                    return;
+                }
+                if (t && t.closest && t.closest('#pmHomeBtn')) openAuthorHomePage();
+            });
+        }
 
         $('pmNewBtn').addEventListener('click', function () {
             if (editing) {
@@ -4285,6 +4311,20 @@
         if (filter === 'task') return e.scope === '任务' || e.scope === '中性灰' || !!e.taskTag;
         if (filter === 'bridge') return e.scope === '桥接' || e.scope === 'PS' || e.scope === '圆环';
         return true;
+    }
+
+    function openAuthorHomePage() {
+        if (!HOME_PAGE_URL) {
+            toast('主页链接还没配置', true);
+            return;
+        }
+        try {
+            if (root.ZhuangDesktop && typeof root.ZhuangDesktop.openExternal === 'function') {
+                root.ZhuangDesktop.openExternal(HOME_PAGE_URL);
+                return;
+            }
+        } catch (ignore) {}
+        try { root.open(HOME_PAGE_URL, '_blank'); } catch (ignore) {}
     }
 
     function copyTextSafe(text) {
