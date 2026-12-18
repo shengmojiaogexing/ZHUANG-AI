@@ -1,7 +1,7 @@
 {
   "name": "aurora-studio-desktop",
   "productName": "Aurora Studio",
-  "version": "6.1.3",
+  "version": "6.1.4",
   "description": "Aurora Studio 一体化跨平台桌面工作台（五渠道生图/对话 · RunningHub · ComfyUI · Flow 侧展 · 快捷圆环 · 一键中性灰）",
   "main": "main.js",
   "scripts": {
@@ -18,6 +18,9 @@
     "build:mac:x64": "electron-builder --mac --x64"
   },
   "dependencies": {
+    "jpeg-js": "^0.4.4",
+    "onnxruntime-node": "^1.31.1",
+    "pngjs": "^7.0.0",
     "ws": "^8.18.0"
   },
   "devDependencies": {
@@ -31,7 +34,8 @@
     "afterPack": "scripts/mac-adhoc-sign.js",
     "asar": true,
     "asarUnpack": [
-      "build/icon.png"
+      "build/icon.png",
+      "portrait/models/**"
     ],
     "directories": {
       "output": "dist",
@@ -40,9 +44,17 @@
     "files": [
       "main.js",
       "preload.js",
+      "preload-panel.js",
       "bridge-server.js",
       "clash-proxy.js",
+      "layer-pack.js",
+      "ps-script.js",
+      "popup-dock.js",
+      "image-options.js",
       "flow/**/*",
+      "autofix/**/*",
+      "nodegraph/**/*",
+      "portrait/**/*",
       "ring/*.js",
       "renderer/**/*",
       "build/icon.png",

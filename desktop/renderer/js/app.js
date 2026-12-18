@@ -3671,6 +3671,28 @@
         return added;
     }
 
+    /* 一次性清理旧版本自动并入「预设整理 / 圆环」的快速页预设（分类前缀「快速 ·」），避免污染圆环 */
+    function purgeQuickImportedPresetsOnce() {
+        try {
+            var flagKey = 'aurora_quick_ring_purged_v1';
+            if (root.localStorage && root.localStorage.getItem(flagKey) === '1') return;
+            if (!root.MalouStore || typeof root.MalouStore.allPresets !== 'function') return;
+            var list = root.MalouStore.allPresets() || [];
+            var removed = 0;
+            list.forEach(function (p) {
+                var cat = String((p && p.category) || '').trim();
+                if (/^快速\s*[·•.\-_/／]/.test(cat) || cat === '快速') {
+                    try { root.MalouStore.removePreset(p.id); removed++; } catch (ignore) {}
+                }
+            });
+            if (root.localStorage) root.localStorage.setItem(flagKey, '1');
+            if (removed > 0) {
+                syncAllRingPresetClients();
+                logOk('预设', '已清理 ' + removed + ' 条误入圆环的快速页预设');
+            }
+        } catch (ignore) {}
+    }
+
     /* 快速页的 NB3 精修预设并入「预设整理」与圆环：统一走 MalouStore，自动按分类+名称去重 */
     function importQuickPresets(list) {
         if (!Array.isArray(list) || !list.length || !root.MalouStore) return 0;
@@ -4792,6 +4814,15 @@
                         }).join('') +
                     '</div>' +
                 '</div>' +
+                (root.AURORA_TUTORIAL ? (
+                    '<div class="wx-row-between">' +
+                        '<div class="wx-row-info">' +
+                            '<span class="wx-row-title">新手引导</span>' +
+                            '<span class="wx-row-sub">重新播放新手引导（首次安装打开会自动播放一次）</span>' +
+                        '</div>' +
+                        '<div class="wx-set-btn" id="btnReplayTour" role="button">重新播放</div>' +
+                    '</div>'
+                ) : '') +
             '</div>' +
             '<div class="wx-card">' +
                 '<div class="wx-card-head"><span class="wx-card-title">重置与清理</span></div>' +
@@ -5173,6 +5204,13 @@
         qAll(host, '[data-scale]').forEach(function (el) {
             el.addEventListener('click', function () { saveUi({ fontScale: Number(el.getAttribute('data-scale')) || 1 }); renderSettingsPage(); });
         });
+        var btnReplayTour = $('btnReplayTour');
+        if (btnReplayTour) {
+            btnReplayTour.addEventListener('click', function () {
+                if (root.AuroraTour && typeof root.AuroraTour.start === 'function') root.AuroraTour.start();
+                else toast('当前版本未启用新手引导');
+            });
+        }
     }
 
     /* ---------------- 初始化绑定 ---------------- */
@@ -5390,6 +5428,7 @@
         renderFlowModeChip();
         checkSetupBanner();
         bindEvents();
+        purgeQuickImportedPresetsOnce();
         // 一次性清理：早期版本把自动拉取的模型写进了设置，这里清空，之后只在内存里临时生效
         if (!state.settings.modelCacheCleanupV1) {
             saveSettings({
@@ -5444,12 +5483,7 @@
             getUi: function () { return state.ui; },
             saveUi: function (patch) { saveUi(patch); return state.ui; },
             polishTarget: resolvePolishChatTarget,
-            appendQuickResult: appendQuickResultToCreate,
-            importQuickPresets: importQuickPresets,
-            addQuickPreset: addQuickPreset,
             previewImage: previewImageByUrl,
-        quickStart: quickStartToCreate,
-        quickFinish: quickFinishToCreate,
             log: function (level, scope, msg, detail) {
                 if (root.ZhuangLogger && typeof root.ZhuangLogger.push === 'function') {
                     root.ZhuangLogger.push(level, scope, msg, { detail: detail || '' });

@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Aurora Studio</title>
+    <link rel="stylesheet" href="wechat-v5.css">
+</head>
+<body class="theme-gray">
+    <div class="wx-app">
+        <!-- 微信极简左侧导航栏（纯灰/纯白统一配色） -->
+        <aside class="wx-rail">
+            <div class="wx-rail-top">
+                <div class="wx-avatar-brand" role="button" tabindex="0" data-page="create" title="Aurora Studio">
+                    <svg class="brand-svg" viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                        <rect width="36" height="36" rx="8" fill="#07c160"/>
+                        <g fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M10.5 25.5 18 10.5l7.5 15"/>
+                            <path d="M13.2 21h9.6"/>
+                        </g>
+                    </svg>
+                </div>
+                <nav class="wx-nav">
+                    <div class="wx-nav-item is-active" role="button" tabindex="0" data-page="create" title="生图">
+                        <span class="wx-nav-ico" data-icon="brush"></span>
+                        <span class="wx-nav-txt">生图</span>
+                    </div>
+                    <div class="wx-nav-item" role="button" tabindex="0" data-page="chat" title="对话">
+                        <span class="wx-nav-ico" data-icon="chat"></span>
+                        <span class="wx-nav-txt">对话</span>
+                    </div>
+                    <div class="wx-nav-item" role="button" tabindex="0" data-page="gray" title="一键中性灰（微观匀光 / 光影强化）">
+                        <span class="wx-nav-ico" data-icon="contrast"></span>
+                        <span class="wx-nav-txt">中性灰</span>
+                    </div>
+                    <div class="wx-nav-item" role="button" tabindex="0" data-page="runninghub" title="RunningHub 云端 AI 应用与工作流">
+                        <span class="wx-nav-ico" data-icon="cloudHub"></span>
+                        <span class="wx-nav-txt">RH应用</span>
+                    </div>
+                    <div class="wx-nav-item" role="button" tabindex="0" data-page="comfyui" title="ComfyUI 工作流（支持 SDPPP 实时同步与原生 API JSON）">
+                        <span class="wx-nav-ico" data-icon="workflow"></span>
+                        <span class="wx-nav-txt">Comfy</span>
+                    </div>
+                </nav>
+                <div class="wx-rail-sep hidden" id="railDeskSep"></div>
+                <div class="wx-rail-desk hidden" id="railDeskTools">
+                    <div class="wx-nav-item wx-nav-flow" id="btnRailFlowToggle" role="button" tabindex="0" title="展开 / 收起 Flow 侧展工作区">
+                        <span class="wx-nav-ico" data-icon="flowDrawer"></span>
+                        <span class="wx-nav-txt">Flow</span>
+                        <span class="wx-flow-rail-dot" id="railFlowDot"></span>
+                    </div>
+                </div>
+            </div>
+            <div class="wx-rail-bottom">
+                <div class="wx-nav-item" role="button" tabindex="0" data-page="presets" title="预设整理与自定义">
+                    <span class="wx-nav-ico" data-icon="bookmark"></span>
+                    <span class="wx-nav-txt">预设</span>
+                </div>
+                <div class="wx-nav-item" role="button" tabindex="0" data-page="history" title="历史">
+                    <span class="wx-nav-ico" data-icon="history"></span>
+                    <span class="wx-nav-txt">历史</span>
+                </div>
+                <div class="wx-nav-item" role="button" tabindex="0" data-page="logs" title="后台日志" id="navLogsItem">
+                    <span class="wx-nav-ico" data-icon="terminal"></span>
+                    <span class="wx-nav-txt">日志</span>
+                    <span class="wx-nav-badge hidden" id="navLogErrBadge">0</span>
+                </div>
+                <div class="wx-nav-item" role="button" tabindex="0" data-page="settings" title="设置">
+                    <span class="wx-nav-ico" data-icon="sliders"></span>
+                    <span class="wx-nav-txt">设置</span>
+                </div>
+                <div class="wx-theme-quick" id="btnQuickTheme" role="button" tabindex="0" title="一键循环切换 纯灰 / 纯白 / 暗黑配色">纯灰</div>
+                <div class="wx-ps-pill" id="railPs" title="Photoshop 连接状态">
+                    <span class="wx-dot" id="railPsDot"></span>
+                    <span>PS</span>
+                </div>
+            </div>
+        </aside>
+
+        <!-- 主内容区 -->
+        <main class="wx-main">
+            <!-- 顶部极简栏 -->
+            <header class="wx-topbar">
+                <div class="wx-topbar-left">
+                    <span class="wx-page-title" id="pageTitle">生图</span>
+                    <div class="wx-model-trigger" id="modelTrigger" role="button" tabindex="0" title="点击快速切换渠道与模型">
+                        <span class="wx-dot is-green" id="modelDot"></span>
+                        <span class="wx-model-name" id="topModelName">Flow 智能协作</span>
+                        <span class="wx-chevron" data-icon="chevronDown"></span>
+                    </div>
+                </div>
+                <div class="wx-topbar-right">
+                    <div class="wx-tasks-pill hidden" id="runningTasksPill" role="button" tabindex="0" title="当前并发运行中的生图任务">
+                        <span class="wx-dot is-green"></span>
+                        <span id="runningTasksText">运行中 0</span>
+                    </div>
+                    <div class="wx-flow-badge hidden" id="flowHealthBadge" role="button" tabindex="0" title="点击刷新 Flow 桌面端状态">
+                        <span class="wx-dot" id="flowHealthDot"></span>
+                        <span id="flowHealthText">Flow</span>
+                    </div>
+                    <div class="wx-doc-pill" id="docRefreshBtn" role="button" tabindex="0" title="点击刷新当前 PS 选区">
+                        <span class="wx-doc-text" id="docMetaShort">未读文档</span>
+                        <span class="wx-ico-sm" data-icon="refresh"></span>
+                    </div>
+                </div>
+            </header>
+
+            <!-- 顶部模型快捷切换浮层（支持生图 & 对话） -->
+            <div class="wx-popover wx-model-popover hidden" id="modelPopover"></div>
+
+            <!-- 页面容器 -->
+            <div class="wx-pages">
+                <!-- 1. 生图对话流（微信风格） -->
+                <section class="wx-page is-active" id="page-create">
+                    <div class="wx-setup-bar hidden" id="setupBanner">
+                        <span id="setupText">当前渠道未配置 API Key</span>
+                        <span class="wx-link" role="button" tabindex="0" id="gotoSettingsBtn">去设置</span>
+                    </div>
+
+                    <div class="wx-chat-scroll" id="createScroll">
+                        <div class="wx-chat-inner" id="createMessages"></div>
+                    </div>
+
+                    <!-- 底部一体化内联式输入框 -->
+                    <div class="wx-composer-wrap">
+                        <div class="wx-popover wx-preset-popover hidden" id="presetPopover"></div>
+                        <div class="wx-popover wx-count-popover hidden" id="countPopover"></div>
+                        <div class="wx-popover wx-res-popover hidden" id="resPopover"></div>
+                        <div class="wx-popover wx-aiopts-popover hidden" id="aiOptsPopover"></div>
+
+                        <div class="wx-composer-card" id="createComposerCard">
+                            <div class="wx-ref-strip hidden" id="refStrip"></div>
+
+                            <div class="wx-inline-input-wrap" id="createInputWrap">
+                                <div class="wx-textarea-clip">
+                                    <textarea id="promptInput" class="wx-textarea" uxp-quiet="true" rows="3" maxlength="2000" placeholder="输入生图或修图需求（Ctrl + Enter 发送）"></textarea>
+                                </div>
+                            </div>
+
+                            <div class="wx-inline-bar">
+                                <div class="wx-toolbar-left">
+                                    <div class="wx-tool-btn" id="btnPreset" role="button" tabindex="0" title="预设提示词">
+                                        <span data-icon="smile"></span>
+                                    </div>
+                                    <div class="wx-tool-btn" id="btnRefFile" role="button" tabindex="0" title="添加本地参考图">
+                                        <span data-icon="folder"></span>
+                                    </div>
+                                    <div class="wx-tool-btn" id="btnRefSelection" role="button" tabindex="0" title="抓取当前 PS 选区作为参考图">
+                                        <span data-icon="image"></span>
+                                    </div>
+                                    <div class="wx-tool-btn" id="btnCount" role="button" tabindex="0" title="生图张数">
+                                        <span data-icon="layers"></span>
+                                        <span class="wx-badge-num" id="countBadge">1</span>
+                                    </div>
+                                    <div class="wx-quick-opt-chip" id="btnQuickRes" role="button" tabindex="0" title="点击选择生成清晰度（自动 / 512px / 1K / 2K / 4K / 8K）">
+                                        <span id="quickResLabel">自动</span>
+                                    </div>
+                                    <div class="wx-quick-opt-chip hidden" id="btnQuickAiOpts" role="button" tabindex="0" title="Google AI Studio / Vertex AI 生成参数（比例 / 背景 / 思考 / 联网搜图 / 停止词）">
+                                        <span class="wx-dot" id="quickAiOptsDot"></span>
+                                        <span id="quickAiOptsLabel">参数</span>
+                                    </div>
+                                    <div class="wx-quick-opt-chip" id="btnQuickColorMatch" role="button" tabindex="0" title="点击切换回贴时是否自动融合校色">
+                                        <span class="wx-dot" id="quickColorMatchDot"></span>
+                                        <span>校色</span>
+                                    </div>
+                                    <div class="wx-flow-mode-chip hidden" id="flowModeChip" role="button" tabindex="0" title="点击切换：自动判定 / 强制传选区 / 仅文字续改">
+                                        <span id="flowModeLabel">自动·选区</span>
+                                    </div>
+                                </div>
+                                <div class="wx-toolbar-right">
+                                    <div class="wx-tool-btn wx-polish-btn" id="btnPolishPrompt" role="button" tabindex="0" title="AI 提示词润色（优化当前描述；空输入且连接 PS 时可根据当前选区自动生成修图提示词）">
+                                        <span data-icon="polish"></span>
+                                    </div>
+                                    <div class="wx-tool-btn" id="btnClearCreate" role="button" tabindex="0" title="清空当前记录">
+                                        <span data-icon="trash"></span>
+                                    </div>
+                                    <div class="wx-send-btn" id="runBtn" role="button" tabindex="0">
+                                        <span id="runLabel">发送</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="wx-composer-foot">
+                            <div class="wx-composer-foot-left">
+                                <span class="wx-foot-hint" id="createFootHint">自动回贴原选区 · 独立蒙版</span>
+                                <span class="wx-undo-polish hidden" id="btnUndoPolish" role="button" tabindex="0" title="恢复润色前的原始提示词">撤销润色</span>
+                            </div>
+                            <span class="wx-foot-hint" id="createKeyHint">Ctrl + Enter</span>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 2. 视觉与修图对话（微信风格） -->
+                <section class="wx-page" id="page-chat">
+                    <div class="wx-setup-bar hidden" id="chatChannelBanner">
+                        <span id="chatBannerText">当前渠道「Flow 本地」仅支持生图，请切换支持对话的渠道</span>
+                        <span class="wx-link" id="chatGotoSettingsBtn" role="button" tabindex="0">去设置切换</span>
+                    </div>
+                    <div class="wx-chat-scroll" id="chatScroll">
+                        <div class="wx-chat-inner" id="chatMessages"></div>
+                    </div>
+
+                    <div class="wx-composer-wrap">
+                        <div class="wx-composer-card" id="chatComposerCard">
+                            <div class="wx-inline-input-wrap" id="chatInputWrap">
+                                <div class="wx-textarea-clip">
+                                    <textarea id="chatInput" class="wx-textarea" uxp-quiet="true" rows="3" maxlength="2500" placeholder="问修图、配色、光影或生成提示词（Ctrl + Enter 发送）"></textarea>
+                                </div>
+                            </div>
+
+                            <div class="wx-inline-bar">
+                                <div class="wx-toolbar-left">
+                                    <div class="wx-toggle-chip is-on" id="chatVisionToggle" role="button" tabindex="0" title="发送消息时附带当前 PS 选区画面">
+                                        <span class="wx-ico-sm" data-icon="eye"></span>
+                                        <span>带选区画面</span>
+                                    </div>
+                                </div>
+                                <div class="wx-toolbar-right">
+                                    <div class="wx-tool-btn" id="btnClearChat" role="button" tabindex="0" title="清空对话记忆">
+                                        <span data-icon="trash"></span>
+                                    </div>
+                                    <div class="wx-send-btn" id="chatSendBtn" role="button" tabindex="0">
+                                        <span id="chatSendLabel">发送</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="wx-composer-foot">
+                            <span class="wx-foot-hint">记住最近 8 轮对话</span>
+                            <span class="wx-foot-hint" id="chatKeyHint">Ctrl + Enter</span>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 3. 一键中性灰（融合蛋挞 TartTone 引擎） -->
+                <section class="wx-page wx-scroll-page" id="page-gray"></section>
+
+                <!-- 3.5 RunningHub 云端 AI 应用工作台 -->
+                <section class="wx-page wx-scroll-page" id="page-runninghub"></section>
+
+                <!-- 3.6 ComfyUI 工作流工作台（SDPPP + 原生 API 双模） -->
+                <section class="wx-page wx-scroll-page" id="page-comfyui"></section>
+
+                <!-- 4. 预设整理中心 -->
+                <section class="wx-page wx-scroll-page" id="page-presets"></section>
+
+                <!-- 5. 历史画廊 -->
+                <section class="wx-page wx-scroll-page" id="page-history"></section>
+
+                <!-- 6. 后台日志 -->
+                <section class="wx-page" id="page-logs"></section>
+
+                <!-- 7. 极简设置 -->
+                <section class="wx-page wx-scroll-page" id="page-settings"></section>
+            </div>
+        </main>
+    </div>
+
+    <div class="wx-toast" id="toast" role="status" aria-live="polite"></div>
+    <div class="wx-modal-root" id="modalRoot"></div>
+
+    <script src="js/logger.js"></script>
+    <script src="js/icons.js"></script>
+    <script src="js/ring-presets.js"></script>
+    <script src="js/data.js"></script>
+    <script src="lib/core.js"></script>
+    <script src="lib/model-config.js"></script>
+    <script src="lib/ps-host.js"></script>
+    <script src="lib/provider-api.js"></script>
+    <script src="lib/image-generate.js"></script>
+    <script src="lib/chat-service.js"></script>
+    <script src="lib/color-match.service.js"></script>
+    <script src="lib/place-image.js"></script>
+    <script src="lib/neutral-gray.js"></script>
+    <script src="lib/runninghub-service.js"></script>
+    <script src="lib/comfyui-service.js"></script>
+    <script src="js/store.js"></script>
+    <script src="js/ring-bridge.js"></script>
+    <script src="js/workflow-pages.js"></script>
+    <script src="js/app.js"></script>
+</body>
+</html>

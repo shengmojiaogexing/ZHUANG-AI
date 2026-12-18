@@ -1,0 +1,696 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Aurora Studio · 人像精修</title>
+<link rel="stylesheet" href="wechat-v5.css">
+<link rel="stylesheet" href="panel-shell.css">
+<script src="panel-embed.js"></script>
+<style>
+    /* 人像精修工作台：参考像素蛋糕的「左侧分类栏 + 中央舞台 + 右侧参数面板」专业修图布局 */
+    .pt-shell { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--wx-page-bg); }
+    .pt-topbar { display: flex; align-items: center; gap: 7px; padding: 8px 12px; background: var(--wx-surface); border-bottom: 1px solid var(--wx-line); flex-shrink: 0; flex-wrap: wrap; }
+    .pt-topbar .pt-sep { width: 1px; height: 22px; background: var(--wx-line); margin: 0 2px; }
+    .pt-source-label { font-size: 11.5px; color: var(--wx-muted); margin-left: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+    .pt-topbar-spacer { flex: 1; min-width: 6px; }
+    .pt-main { flex: 1; min-height: 0; display: flex; align-items: stretch; }
+    .pt-rail { width: 78px; flex-shrink: 0; background: var(--wx-surface); border-right: 1px solid var(--wx-line); display: flex; flex-direction: column; padding: 8px 6px; gap: 5px; overflow-y: auto; }
+    .pt-rail-item { border: 1px solid transparent; background: transparent; border-radius: 10px; padding: 8px 4px 7px; display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer; color: var(--wx-text-2); font-family: inherit; font-size: 11px; line-height: 1.25; }
+    .pt-rail-item .ico { width: 26px; height: 26px; border-radius: 8px; background: var(--wx-surface-2); display: inline-flex; align-items: center; justify-content: center; font-size: 13px; color: var(--wx-text-2); }
+    .pt-rail-item:hover { background: var(--wx-surface-2); }
+    .pt-rail-item.is-active { background: var(--wx-green-soft); border-color: var(--wx-green-border); color: var(--wx-green); font-weight: 600; }
+    .pt-rail-item.is-active .ico { background: var(--wx-surface); color: var(--wx-green); }
+    .pt-stage { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--ap-canvas-bg); overflow: hidden; }
+    .pt-stage-tools { position: absolute; left: 12px; top: 10px; z-index: 5; display: flex; align-items: center; gap: 6px; }
+    .pt-viewtabs { display: inline-flex; padding: 2px; gap: 2px; border-radius: 9px; background: var(--wx-surface); border: 1px solid var(--wx-line); box-shadow: 0 1px 4px rgba(0,0,0,.06); }
+    .pt-vtab { height: 25px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--wx-text-2); font-size: 12px; font-family: inherit; cursor: pointer; white-space: nowrap; }
+    .pt-vtab.is-active { background: var(--wx-green-soft); color: var(--wx-green); font-weight: 600; }
+    .pt-zoom { position: absolute; right: 12px; top: 10px; z-index: 5; display: flex; align-items: center; gap: 4px; padding: 3px; border-radius: 9px; background: var(--wx-surface); border: 1px solid var(--wx-line); box-shadow: 0 1px 4px rgba(0,0,0,.06); }
+    .pt-zoom button { width: 24px; height: 24px; border-radius: 6px; border: 0; background: transparent; color: var(--wx-text-2); cursor: pointer; font-size: 13px; }
+    .pt-zoom button:hover { background: var(--wx-surface-2); color: var(--wx-text); }
+    .pt-zoom span { font-size: 11px; color: var(--wx-muted); min-width: 38px; text-align: center; font-variant-numeric: tabular-nums; }
+    .pt-canvas { position: relative; flex: 1; min-height: 0; overflow: auto; display: flex; align-items: center; justify-content: center; padding: 46px 20px 22px; }
+    .pt-empty { text-align: center; color: var(--wx-muted); font-size: 12px; line-height: 1.8; padding: 26px 24px; border: 1px dashed var(--wx-line); border-radius: 14px; background: var(--wx-surface); max-width: 78%; box-shadow: 0 2px 10px rgba(0,0,0,.04); }
+    .pt-empty b { display: block; font-size: 14px; color: var(--wx-text); margin-bottom: 6px; font-weight: 600; }
+    .pt-empty .pt-empty-ico { width: 46px; height: 46px; border-radius: 14px; background: var(--wx-green-soft); color: var(--wx-green); font-size: 21px; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 8px; }
+    .pt-empty .pt-empty-actions { display: flex; gap: 6px; justify-content: center; margin-top: 12px; flex-wrap: wrap; }
+    .pt-media { position: relative; display: inline-flex; align-items: center; justify-content: center; transition: transform .12s ease; transform-origin: center center; }
+    .pt-media.hidden { display: none; }
+    .pt-media img { display: block; max-width: 100%; max-height: calc(100vh - 190px); width: auto; height: auto; object-fit: contain; border-radius: 8px; user-select: none; -webkit-user-drag: none; box-shadow: 0 6px 24px rgba(0,0,0,.22); background: #fff; }
+    .pt-media .pt-img-a { position: relative; }
+    .pt-clip { position: absolute; inset: 0; overflow: hidden; border-radius: 8px; clip-path: inset(0 0 0 50%); pointer-events: none; }
+    .pt-clip img { width: 100%; height: 100%; max-height: none; border-radius: 8px; box-shadow: none; }
+    .pt-divider { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.2); left: 50%; cursor: ew-resize; display: none; z-index: 3; }
+    .pt-divider::after { content: '↔'; position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); width: 28px; height: 28px; border-radius: 50%; background: #fff; border: 1px solid var(--wx-line); color: var(--wx-text-2); font-size: 12px; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 8px rgba(0,0,0,.16); }
+    .pt-compare-tag { position: absolute; top: 10px; padding: 2px 8px; border-radius: 6px; background: rgba(20,20,20,.66); color: #fff; font-size: 11px; pointer-events: none; display: none; z-index: 4; }
+    .pt-compare-tag.left { left: 10px; }
+    .pt-compare-tag.right { right: 10px; }
+    .pt-stage-info { position: absolute; left: 12px; bottom: 10px; z-index: 4; display: flex; gap: 5px; flex-wrap: wrap; }
+    .pt-stage-info .ap-pill { background: var(--wx-surface); box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+    .pt-stage-status { position: absolute; right: 12px; bottom: 10px; z-index: 4; font-size: 11.5px; color: var(--wx-text-2); background: var(--wx-surface); border: 1px solid var(--wx-line); border-radius: 7px; padding: 2px 8px; max-width: 46%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pt-side { width: 322px; min-width: 288px; flex-shrink: 0; background: var(--wx-surface); border-left: 1px solid var(--wx-line); display: flex; flex-direction: column; min-height: 0; }
+    .pt-side-head { padding: 11px 13px 9px; border-bottom: 1px solid var(--wx-line-soft); display: flex; flex-direction: column; gap: 4px; flex-shrink: 0; }
+    .pt-side-title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .pt-side-title { font-size: 13.5px; font-weight: 600; color: var(--wx-text); }
+    .pt-side-sub { font-size: 11px; color: var(--wx-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pt-side-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 9px 12px 10px; display: flex; flex-direction: column; gap: 8px; }
+    .pt-group-head { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--wx-muted); padding-top: 2px; }
+    .pt-slider { display: grid; grid-template-columns: 78px minmax(0,1fr) 40px; align-items: center; gap: 8px; padding: 3px 0; }
+    .pt-slider .nm { font-size: 12px; color: var(--wx-text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pt-slider input[type=range] { width: 100%; accent-color: var(--wx-green); min-width: 0; }
+    .pt-slider .val { font-size: 11.5px; color: var(--wx-text); background: var(--wx-surface-2); border: 1px solid var(--wx-line-soft); border-radius: 6px; text-align: center; padding: 1px 0; font-variant-numeric: tabular-nums; }
+    .pt-side-foot { border-top: 1px solid var(--wx-line); background: var(--wx-surface); padding: 9px 11px 10px; display: flex; flex-direction: column; gap: 7px; flex-shrink: 0; }
+    .pt-presets { display: flex; gap: 5px; flex-wrap: wrap; }
+    .pt-preset-btn { height: 26px; padding: 0 9px; border-radius: 7px; border: 1px solid var(--wx-line); background: var(--wx-surface-2); color: var(--wx-text-2); font-size: 11.5px; cursor: pointer; font-family: inherit; white-space: nowrap; }
+    .pt-preset-btn:hover { background: var(--wx-green-soft); border-color: var(--wx-green-border); color: var(--wx-green); }
+    .pt-preset-btn.is-active { background: var(--wx-green-soft); border-color: var(--wx-green-border); color: var(--wx-green); font-weight: 600; }
+    .pt-actions { display: grid; grid-template-columns: 1.2fr 1fr 1fr 1fr; gap: 6px; }
+    .pt-actions .ap-btn { padding: 0 5px; font-size: 11.5px; height: 32px; }
+    .pt-foot-msg { min-height: 17px; }
+    .pt-log-toggle { font-size: 11px; color: var(--wx-muted); cursor: pointer; user-select: none; align-self: flex-start; }
+    .pt-log { max-height: 74px; min-height: 40px; font-size: 11px; display: none; }
+    .pt-log.is-show { display: block; }
+    .pt-drop-hint { position: absolute; inset: 10px; border: 2px dashed var(--wx-green); border-radius: 14px; background: rgba(7,193,96,.08); display: none; align-items: center; justify-content: center; color: var(--wx-green); font-size: 13px; font-weight: 600; z-index: 20; pointer-events: none; }
+    .pt-stage.is-dragover .pt-drop-hint { display: flex; }
+    @media (max-width: 880px) {
+        .pt-rail { width: 62px; }
+        .pt-side { width: 280px; min-width: 250px; }
+        .pt-slider { grid-template-columns: 64px minmax(0,1fr) 36px; }
+    }
+</style>
+</head>
+<body class="theme-gray">
+<div class="ap-panel">
+    <div class="ap-head">
+        <div class="ap-title">人像精修 · 本地模型 <small>可自由拖动 / 缩放</small></div>
+        <div class="ap-head-btns">
+            <button class="ap-hbtn" id="btnSideLeft" title="吸附到 Photoshop 左侧">左</button>
+            <button class="ap-hbtn" id="btnSideRight" title="吸附到 Photoshop 右侧">右</button>
+            <button class="ap-hbtn ap-close" id="btnClose" title="关闭">✕</button>
+        </div>
+    </div>
+    <div class="pt-shell">
+        <div class="pt-topbar">
+            <button class="pt-tool ap-btn sm primary" id="btnLoadPsFull" title="从 Photoshop 读取当前文档整图">从 PS 取全图</button>
+            <button class="pt-tool ap-btn sm" id="btnLoadPsSel" title="从 Photoshop 读取当前选区">从 PS 取选区</button>
+            <button class="pt-tool ap-btn sm" id="btnPick" title="从电脑选择本地图片">从电脑选图</button>
+            <span class="pt-sep"></span>
+            <button class="pt-tool ap-btn sm" id="btnCompare" title="左右分屏对比原图与精修预览">对比</button>
+            <span class="pt-source-label" id="sourceLabel">未载入图片</span>
+            <span class="pt-topbar-spacer"></span>
+            <span class="ap-badge" id="loadedBadge">未载入</span>
+        </div>
+        <div class="pt-main">
+            <nav class="pt-rail" id="rail"></nav>
+            <section class="pt-stage" id="stage">
+                <div class="pt-stage-tools">
+                    <div class="pt-viewtabs">
+                        <button class="pt-vtab is-active" data-view="orig">原图</button>
+                        <button class="pt-vtab" data-view="retouched">精修</button>
+                        <button class="pt-vtab" data-view="maps">蒙版</button>
+                    </div>
+                </div>
+                <div class="pt-zoom">
+                    <button id="btnZoomOut" title="缩小">−</button>
+                    <span id="zoomLabel">适应</span>
+                    <button id="btnZoomIn" title="放大">+</button>
+                    <button id="btnZoomFit" title="适应窗口" style="width:auto;padding:0 6px;font-size:11px;">适应</button>
+                </div>
+                <div class="pt-canvas" id="previewBox">
+                    <div class="pt-empty" id="stageEmpty">
+                        <div class="pt-empty-ico">◐</div>
+                        <b>从 Photoshop 取全图 / 选区，或从电脑选择人像</b>
+                        本地 ONNX 模型已随插件内置，无需联网 / 服务器；也可以把图片直接拖进这里
+                        <div class="pt-empty-actions">
+                            <button class="ap-btn sm primary" id="btnEmptyPsFull">PS 全图</button>
+                            <button class="ap-btn sm" id="btnEmptyPsSel">PS 选区</button>
+                            <button class="ap-btn sm" id="btnEmptyPick">电脑选图</button>
+                        </div>
+                    </div>
+                    <div class="pt-media hidden" id="ptMedia">
+                        <img class="pt-img-a" id="ptImgA" alt="preview" src="">
+                        <div class="pt-clip" id="ptClip"><img id="ptImgB" alt="compare result" src=""></div>
+                        <span class="pt-compare-tag left" id="tagLeft">原图</span>
+                        <span class="pt-compare-tag right" id="tagRight">精修</span>
+                        <div class="pt-divider" id="ptDivider"></div>
+                    </div>
+                </div>
+                <div class="pt-stage-info" id="imgStats"></div>
+                <div class="pt-stage-status" id="stageStatus">未载入</div>
+                <div class="pt-drop-hint">松开鼠标载入图片</div>
+            </section>
+            <aside class="pt-side">
+                <div class="pt-side-head">
+                    <div class="pt-side-title-row">
+                        <div class="pt-side-title" id="sideTitle">中性灰</div>
+                        <span class="pt-side-sub" id="sideMeta">—</span>
+                    </div>
+                    <div class="pt-side-sub" id="imgPath">尚未载入图片</div>
+                </div>
+                <div class="pt-side-scroll" id="sliderList"></div>
+                <div class="pt-side-foot">
+                    <div class="pt-presets">
+                        <button class="pt-preset-btn" data-preset="daily">日常精修</button>
+                        <button class="pt-preset-btn" data-preset="pro">高级质感</button>
+                        <button class="pt-preset-btn" data-preset="makeup">淡妆</button>
+                        <button class="pt-preset-btn" data-preset="clear">全部归零</button>
+                    </div>
+                    <div class="pt-actions">
+                        <button class="ap-btn primary" id="btnPreview">预览精修</button>
+                        <button class="ap-btn" id="btnExportJpg">导出 JPG</button>
+                        <button class="ap-btn" id="btnExportPsd">导出 PSD</button>
+                        <button class="ap-btn" id="btnSendPs">送入 PS</button>
+                    </div>
+                    <div class="ap-toast pt-foot-msg" id="toast">载入图片后拖动滑块实时预览，满意再导出 / 送入 PS</div>
+                    <span class="pt-log-toggle" id="btnToggleLog">▸ 查看日志</span>
+                    <div class="ap-log pt-log" id="log"></div>
+                </div>
+            </aside>
+        </div>
+    </div>
+</div>
+<script src="panel-common.js"></script>
+<script>
+(function () {
+    var api = window.AuroraPanelAPI;
+    var $ = function (id) { return document.getElementById(id); };
+
+    /* 左侧分类 + 右侧滑块（保留原有 data-g / data-k 参数名，与本地推理引擎完全兼容） */
+    var GROUPS = [
+        {
+            id: 'ng', title: '中性灰 · 蒙版匀光', icon: '◐',
+            items: [
+                { g: 'ng', k: 'amt', label: '强度 amt', min: 0, max: 200, step: 5 },
+                { g: 'ng', k: 'body', label: '身体 body', min: 0, max: 200, step: 5 },
+                { g: 'ng', k: 'depth', label: '光影 depth', min: 0, max: 100, step: 5 }
+            ]
+        },
+        {
+            id: 'skin', title: '磨皮 · 肤色', icon: '✦',
+            items: [
+                { g: 'rt', k: 'smooth', label: '脸部磨皮', min: 0, max: 100, step: 1 },
+                { g: 'rt', k: 'even', label: '均肤', min: 0, max: 100, step: 1 },
+                { g: 'rt', k: 'tone', label: '统一肤色', min: 0, max: 100, step: 1 },
+                { g: 'rt', k: 'bsmooth', label: '身体磨皮', min: 0, max: 100, step: 1 }
+            ]
+        },
+        {
+            id: 'blem', title: '祛瑕疵 · 淡纹', icon: '✧',
+            items: [
+                { g: 'rt', k: 'spot', label: '祛斑痘', min: 0, max: 100, step: 1 },
+                { g: 'rt', k: 'shine', label: '油光', min: 0, max: 100, step: 1 },
+                { g: 'rt', k: 'darkc', label: '黑眼圈', min: 0, max: 100, step: 1 },
+                { g: 'rt', k: 'bags', label: '眼袋', min: 0, max: 100, step: 1 },
+                { g: 'rt', k: 'fore', label: '抬头纹', min: 0, max: 100, step: 1 },
+                { g: 'rt', k: 'crow', label: '眼周纹', min: 0, max: 100, step: 1 },
+                { g: 'rt', k: 'naso', label: '法令纹', min: 0, max: 100, step: 1 },
+                { g: 'rt', k: 'mario', label: '木偶纹', min: 0, max: 100, step: 1 },
+                { g: 'rt', k: 'neck', label: '颈纹', min: 0, max: 100, step: 1 }
+            ]
+        },
+        {
+            id: 'face', title: '五官美型', icon: '◇',
+            items: [
+                { g: 'face', k: 'faceW', label: '瘦脸(脸宽)', min: -100, max: 100, step: 1 },
+                { g: 'face', k: 'jaw', label: '下颌', min: -100, max: 100, step: 1 },
+                { g: 'face', k: 'chin', label: '下巴', min: -100, max: 100, step: 1 },
+                { g: 'face', k: 'noseW', label: '鼻翼', min: -100, max: 100, step: 1 },
+                { g: 'face', k: 'mouthW', label: '嘴宽', min: -100, max: 100, step: 1 },
+                { g: 'face', k: 'eyeSize', label: '大眼', min: -100, max: 100, step: 1 }
+            ]
+        }
+    ];
+    var PRESET_MAP = {
+        daily: { ng: { amt: 100 }, rt: { smooth: 20, even: 30, tone: 25, spot: 70, shine: 35, darkc: 45, bags: 30, fore: 45, crow: 45, naso: 35, mario: 35, neck: 40 }, face: {} },
+        pro: { ng: { amt: 100, body: 60, depth: 35 }, rt: { even: 25, tone: 35, spot: 60, darkc: 40, bags: 25 }, face: {} },
+        makeup: { ng: { amt: 100 }, rt: { spot: 50 }, face: {} },
+        clear: { ng: {}, rt: {}, face: {} }
+    };
+
+    var loaded = false;
+    var busy = false;
+    var previewing = false;
+    var previewPending = null;
+    var previewTimer = null;
+    var previewSeq = 0;
+    var view = 'orig';
+    var compareOn = false;
+    var comparePos = 50;
+    var urls = { orig: '', retouched: '', maps: '' };
+    var lastExport = '';
+    var fileName = '';
+    var activePreset = '';
+    var activeGroup = 'ng';
+    var zoom = 1;
+    var paramState = { ng: {}, rt: {}, face: {} };
+
+    function ensureParamState() {
+        GROUPS.forEach(function (grp) {
+            grp.items.forEach(function (it) {
+                if (!paramState[it.g]) paramState[it.g] = {};
+                if (paramState[it.g][it.k] == null) paramState[it.g][it.k] = 0;
+            });
+        });
+    }
+
+    function log(msg, level) {
+        var line = document.createElement('div');
+        line.className = 'ap-log-line' + (level ? ' ' + level : '');
+        var t = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+        line.textContent = '[' + t + '] ' + msg;
+        $('log').appendChild(line);
+        $('log').scrollTop = $('log').scrollHeight;
+    }
+    function toast(msg, level) {
+        var el = $('toast');
+        el.className = 'ap-toast pt-foot-msg' + (level ? ' ' + level : '');
+        el.textContent = msg;
+    }
+    function setBusy(b) {
+        busy = !!b;
+        ['btnPick', 'btnLoadPsFull', 'btnLoadPsSel', 'btnPreview', 'btnExportJpg', 'btnExportPsd', 'btnSendPs', 'btnEmptyPsFull', 'btnEmptyPsSel', 'btnEmptyPick'].forEach(function (id) {
+            if ($(id)) $(id).disabled = busy;
+        });
+        if (!busy && previewPending && !previewing) {
+            var next = previewPending;
+            previewPending = null;
+            setTimeout(function () { runPreview(next); }, 30);
+        }
+    }
+    function hasAnyParam() {
+        ensureParamState();
+        for (var i = 0; i < GROUPS.length; i++) {
+            var items = GROUPS[i].items;
+            for (var j = 0; j < items.length; j++) {
+                if (Number(paramState[items[j].g][items[j].k]) !== 0) return true;
+            }
+        }
+        return false;
+    }
+    /* 实时预览：拖动滑块/切换预设后自动防抖推理，运行中只保留最新一次请求 */
+    function scheduleLivePreview(delay) {
+        if (!loaded) return;
+        if (previewTimer) clearTimeout(previewTimer);
+        previewTimer = setTimeout(function () {
+            previewTimer = null;
+            runPreview({ manual: false });
+        }, delay == null ? 120 : delay);
+    }
+    function runPreview(opts) {
+        opts = opts || {};
+        if (!loaded) {
+            if (opts.manual) toast('请先载入人像图片（PS 全图 / PS 选区 / 电脑选图）', 'err');
+            return;
+        }
+        if (previewing || busy) {
+            previewPending = { manual: !!(opts.manual || (previewPending && previewPending.manual)) };
+            return;
+        }
+        previewing = true;
+        var seq = ++previewSeq;
+        var params = collectParams(activePreset);
+        if (opts.manual) {
+            setBusy(true);
+            toast('正在本地推理精修预览…');
+            setStatus('精修推理中…');
+        } else {
+            setStatus('实时预览中…');
+        }
+        api.portrait.preview({ params: params, options: { log: !!opts.manual } }).then(function (r) {
+            if (seq !== previewSeq) return;
+            urls.retouched = (r && r.previewDataUrl) || '';
+            if (!compareOn) {
+                view = 'retouched';
+                document.querySelectorAll('.pt-vtab').forEach(function (t) { t.classList.toggle('is-active', t.getAttribute('data-view') === 'retouched'); });
+            }
+            paintPreview();
+            if (opts.manual) {
+                toast('预览完成（' + ((r && r.ms) || 0) + 'ms），可切换对比查看', 'ok');
+                log('精修预览完成，用时 ' + ((r && r.ms) || 0) + 'ms', 'ok');
+            }
+        }).catch(function (err) {
+            if (seq !== previewSeq) return;
+            var msg = err && err.message ? err.message : String(err);
+            toast('预览失败：' + msg, 'err'); log('预览失败：' + msg, 'err');
+            setStatus('预览失败');
+        }).then(function () {
+            previewing = false;
+            if (opts.manual) setBusy(false);
+            if (previewPending && !previewing) {
+                var next = previewPending;
+                previewPending = null;
+                setTimeout(function () { runPreview(next); }, 30);
+            }
+        });
+    }
+    function setStatus(text) { $('stageStatus').textContent = text || ''; }
+
+    /* ---------------- 分类栏 & 滑块 ---------------- */
+    function renderRail() {
+        var rail = $('rail');
+        rail.innerHTML = '';
+        GROUPS.forEach(function (grp) {
+            var btn = document.createElement('button');
+            btn.className = 'pt-rail-item' + (grp.id === activeGroup ? ' is-active' : '');
+            btn.setAttribute('data-group', grp.id);
+            btn.innerHTML = '<span class="ico">' + grp.icon + '</span><span>' + grp.title.split(' · ')[0] + '</span>';
+            btn.title = grp.title;
+            btn.addEventListener('click', function () {
+                activeGroup = grp.id;
+                renderRail();
+                renderSliders();
+            });
+            rail.appendChild(btn);
+        });
+    }
+    function groupById(id) {
+        for (var i = 0; i < GROUPS.length; i++) if (GROUPS[i].id === id) return GROUPS[i];
+        return GROUPS[0];
+    }
+    function renderSliders() {
+        ensureParamState();
+        var grp = groupById(activeGroup);
+        $('sideTitle').textContent = grp.title;
+        $('sideMeta').textContent = grp.items.length + ' 项参数';
+        var host = $('sliderList');
+        host.innerHTML = '';
+        var head = document.createElement('div');
+        head.className = 'pt-group-head';
+        head.innerHTML = '<span>拖动滑块实时预览（双击滑块归零）</span><button class="ap-btn sm ghost" id="btnResetGroup" style="height:22px;">本组归零</button>';
+        host.appendChild(head);
+        grp.items.forEach(function (it) {
+            var val = paramState[it.g][it.k];
+            var row = document.createElement('div');
+            row.className = 'pt-slider';
+            row.innerHTML = '<span class="nm" title="' + it.label + '">' + it.label + '</span>' +
+                '<input type="range" min="' + it.min + '" max="' + it.max + '" step="' + it.step + '" data-g="' + it.g + '" data-k="' + it.k + '" value="' + val + '">' +
+                '<span class="val">' + val + '</span>';
+            var inp = row.querySelector('input');
+            var valEl = row.querySelector('.val');
+            inp.addEventListener('input', function () {
+                activePreset = '';
+                document.querySelectorAll('.pt-preset-btn').forEach(function (b) { b.classList.remove('is-active'); });
+                paramState[it.g][it.k] = Number(inp.value) || 0;
+                valEl.textContent = inp.value;
+                scheduleLivePreview(120);
+            });
+            row.addEventListener('dblclick', function () {
+                inp.value = 0; valEl.textContent = '0';
+                paramState[it.g][it.k] = 0; activePreset = '';
+                scheduleLivePreview(60);
+            });
+            host.appendChild(row);
+        });
+        var reset = $('btnResetGroup');
+        if (reset) reset.addEventListener('click', function () {
+            grp.items.forEach(function (it) { paramState[it.g][it.k] = 0; });
+            activePreset = '';
+            renderSliders();
+            toast('已重置当前分组参数');
+            scheduleLivePreview(60);
+        });
+    }
+    function setAllParams(map) {
+        ensureParamState();
+        GROUPS.forEach(function (grp) {
+            grp.items.forEach(function (it) {
+                var v = (map[it.g] && map[it.g][it.k] != null) ? map[it.g][it.k] : 0;
+                paramState[it.g][it.k] = v;
+            });
+        });
+        renderSliders();
+    }
+    function collectParams(preset) {
+        ensureParamState();
+        var out = { ng: {}, rt: {}, face: {} };
+        GROUPS.forEach(function (grp) {
+            grp.items.forEach(function (it) {
+                out[it.g][it.k] = Number(paramState[it.g][it.k]) || 0;
+            });
+        });
+        if (out.face.eyeSize != null) {
+            out.face.eyeSizeL = out.face.eyeSize;
+            out.face.eyeSizeR = out.face.eyeSize;
+            delete out.face.eyeSize;
+        }
+        if (preset) out.preset = preset;
+        return out;
+    }
+
+    /* ---------------- 预览舞台 ---------------- */
+    function applyZoom() {
+        var media = $('ptMedia');
+        if (zoom === 1) media.style.transform = '';
+        else media.style.transform = 'scale(' + zoom + ')';
+        $('zoomLabel').textContent = zoom === 1 ? '适应' : Math.round(zoom * 100) + '%';
+    }
+    function applyComparePos() {
+        var p = Math.max(0, Math.min(100, comparePos));
+        $('ptClip').style.clipPath = 'inset(0 0 0 ' + p + '%)';
+        $('ptDivider').style.left = p + '%';
+    }
+    function paintPreview() {
+        var empty = $('stageEmpty');
+        var media = $('ptMedia');
+        var clip = $('ptClip');
+        var divider = $('ptDivider');
+        var tagL = $('tagLeft'), tagR = $('tagRight');
+        var canCompare = compareOn && !!urls.orig && !!urls.retouched;
+        if (canCompare) {
+            empty.classList.add('hidden');
+            media.classList.remove('hidden');
+            $('ptImgA').src = urls.orig;
+            $('ptImgB').src = urls.retouched;
+            clip.style.display = 'block';
+            divider.style.display = 'block';
+            tagL.style.display = 'block'; tagR.style.display = 'block';
+            applyComparePos();
+            applyZoom();
+            setStatus('对比模式 · 拖动中线查看前后差异');
+            return;
+        }
+        clip.style.display = 'none';
+        divider.style.display = 'none';
+        tagL.style.display = 'none'; tagR.style.display = 'none';
+        var src = urls[view];
+        if (!src) {
+            media.classList.add('hidden');
+            empty.classList.remove('hidden');
+            var b = empty.querySelector('b');
+            if (b) b.textContent = view === 'retouched' ? '点击「预览精修」生成精修预览' : (view === 'maps' ? '蒙版不可用（需先载入图片）' : '从 Photoshop 取全图 / 选区，或从电脑选择人像');
+            return;
+        }
+        empty.classList.add('hidden');
+        media.classList.remove('hidden');
+        $('ptImgA').src = src;
+        applyZoom();
+        setStatus(view === 'orig' ? '原图' : (view === 'retouched' ? '精修预览' : '皮肤 / 人像蒙版'));
+    }
+    document.querySelectorAll('.pt-vtab').forEach(function (tab) {
+        tab.addEventListener('click', function () {
+            document.querySelectorAll('.pt-vtab').forEach(function (t) { t.classList.remove('is-active'); });
+            tab.classList.add('is-active');
+            view = tab.getAttribute('data-view');
+            compareOn = false;
+            $('btnCompare').classList.remove('is-active');
+            paintPreview();
+        });
+    });
+    $('btnCompare').addEventListener('click', function () {
+        if (!urls.retouched) { toast('请先点击「预览精修」生成结果，再做对比', 'err'); return; }
+        compareOn = !compareOn;
+        $('btnCompare').classList.toggle('is-active', compareOn);
+        if (compareOn) {
+            document.querySelectorAll('.pt-vtab').forEach(function (t) { t.classList.remove('is-active'); });
+        } else {
+            view = 'retouched';
+            document.querySelectorAll('.pt-vtab').forEach(function (t) { t.classList.toggle('is-active', t.getAttribute('data-view') === 'retouched'); });
+        }
+        paintPreview();
+    });
+    (function () {
+        var dragging = false;
+        var media = $('ptMedia');
+        function moveTo(clientX) {
+            var r = media.getBoundingClientRect();
+            if (!r.width) return;
+            comparePos = (clientX - r.left) / r.width * 100;
+            applyComparePos();
+        }
+        $('ptDivider').addEventListener('pointerdown', function (e) {
+            dragging = true; try { e.target.setPointerCapture(e.pointerId); } catch (_) {}
+            e.preventDefault();
+        });
+        window.addEventListener('pointermove', function (e) { if (dragging) moveTo(e.clientX); });
+        window.addEventListener('pointerup', function () { dragging = false; });
+        media.addEventListener('pointerdown', function (e) {
+            if (!compareOn) return;
+            if (e.target === $('ptDivider') || e.target.parentElement === $('ptDivider')) return;
+            moveTo(e.clientX);
+        });
+    })();
+    $('btnZoomIn').addEventListener('click', function () { zoom = Math.min(3, Math.round((zoom + 0.25) * 100) / 100); applyZoom(); });
+    $('btnZoomOut').addEventListener('click', function () { zoom = Math.max(0.4, Math.round((zoom - 0.25) * 100) / 100); applyZoom(); });
+    $('btnZoomFit').addEventListener('click', function () { zoom = 1; applyZoom(); });
+
+    /* ---------------- 载入来源：PS 全图 / PS 选区 / 电脑 / 拖拽 ---------------- */
+    function applyLoaded(st, sourceText) {
+        loaded = !!st.loaded;
+        urls.orig = st.previewDataUrl || '';
+        urls.maps = st.mapsDataUrl || '';
+        urls.retouched = '';
+        view = 'orig';
+        compareOn = false;
+        zoom = 1;
+        $('btnCompare').classList.remove('is-active');
+        document.querySelectorAll('.pt-vtab').forEach(function (t) { t.classList.toggle('is-active', t.getAttribute('data-view') === 'orig'); });
+        paintPreview();
+        var src = sourceText || st.sourceLabel || st.filePath || '';
+        $('sourceLabel').textContent = src;
+        $('sourceLabel').title = src;
+        $('imgPath').textContent = st.sourceLabel || st.filePath || src;
+        $('imgPath').title = st.sourceLabel || st.filePath || src;
+        $('loadedBadge').textContent = '已载入';
+        $('loadedBadge').className = 'ap-badge ok';
+        fileName = st.name || '';
+        var stats = ['尺寸 ' + st.fullWidth + '×' + st.fullHeight, '人脸 ' + st.faces + ' 张', '人像分割 ' + (st.skinSeg ? '就绪' : (st.hasP ? '就绪' : '未检出'))];
+        if (st.faceErr) stats.push('人脸提示：' + st.faceErr);
+        $('imgStats').innerHTML = stats.map(function (t) { return '<span class="ap-pill">' + t + '</span>'; }).join('');
+        lastExport = '';
+        toast('已载入 ' + (st.name || '图片') + '，拖动滑块实时预览', 'ok');
+        log('载入完成：' + (st.name || '') + '，人脸 ' + st.faces + ' 张，' + st.fullWidth + '×' + st.fullHeight + (sourceText ? '（' + sourceText + '）' : ''), 'ok');
+        if (hasAnyParam()) scheduleLivePreview(80);
+    }
+    async function loadLocal(filePath) {
+        if (!filePath) return;
+        setBusy(true);
+        toast('正在载入并分析人脸 / 皮肤蒙版…');
+        setStatus('分析中…');
+        try {
+            var st = await api.portrait.load({ filePath: filePath });
+            applyLoaded(st, st.filePath || filePath);
+        } catch (err) {
+            var msg = err && err.message ? err.message : String(err);
+            toast('载入失败：' + msg, 'err'); log('载入失败：' + msg, 'err');
+            setStatus('未载入');
+        } finally { setBusy(false); }
+    }
+    async function loadFromPs(mode) {
+        if (busy) return;
+        setBusy(true);
+        toast(mode === 'selection' ? '正在从 Photoshop 采集选区…' : '正在从 Photoshop 采集全图…');
+        setStatus('采集 PS 图像中…');
+        try {
+            var st = await api.portrait.loadPs({ mode: mode });
+            applyLoaded(st, st.sourceLabel || (mode === 'selection' ? 'Photoshop 选区' : 'Photoshop 全图'));
+        } catch (err) {
+            var msg = err && err.message ? err.message : String(err);
+            toast((mode === 'selection' ? 'PS 选区载入失败：' : 'PS 全图载入失败：') + msg, 'err');
+            log('PS 载入失败：' + msg, 'err');
+            setStatus(loaded ? '原图' : '未载入');
+        } finally { setBusy(false); }
+    }
+    $('btnPick').addEventListener('click', async function () { var p = await api.portrait.pickImage(); if (p) await loadLocal(p); });
+    $('btnEmptyPick').addEventListener('click', async function () { var p = await api.portrait.pickImage(); if (p) await loadLocal(p); });
+    $('btnLoadPsFull').addEventListener('click', function () { loadFromPs('full'); });
+    $('btnEmptyPsFull').addEventListener('click', function () { loadFromPs('full'); });
+    $('btnLoadPsSel').addEventListener('click', function () { loadFromPs('selection'); });
+    $('btnEmptyPsSel').addEventListener('click', function () { loadFromPs('selection'); });
+
+    // 拖拽图片到舞台
+    (function () {
+        var stage = $('stage');
+        ['dragenter', 'dragover'].forEach(function (ev) {
+            stage.addEventListener(ev, function (e) { e.preventDefault(); e.stopPropagation(); stage.classList.add('is-dragover'); });
+        });
+        ['dragleave', 'drop'].forEach(function (ev) {
+            stage.addEventListener(ev, function (e) { e.preventDefault(); e.stopPropagation(); stage.classList.remove('is-dragover'); });
+        });
+        stage.addEventListener('drop', function (e) {
+            var files = e.dataTransfer && e.dataTransfer.files;
+            if (!files || !files.length) return;
+            var p = '';
+            try { p = api.getFilePath ? api.getFilePath(files[0]) : (files[0].path || ''); } catch (_) { p = ''; }
+            if (p) loadLocal(p);
+            else toast('无法读取拖入文件路径，请点击「从电脑选图」', 'err');
+        });
+    })();
+
+    /* ---------------- 预设 / 预览 / 导出 / 送入 PS ---------------- */
+    document.querySelectorAll('.pt-preset-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            var id = btn.getAttribute('data-preset');
+            var map = PRESET_MAP[id] || {};
+            activePreset = id === 'clear' ? '' : id;
+            document.querySelectorAll('.pt-preset-btn').forEach(function (b) { b.classList.toggle('is-active', b === btn && id !== 'clear'); });
+            setAllParams(map);
+            toast(id === 'clear' ? '已全部归零' : '已套用预设，正在实时预览效果');
+            scheduleLivePreview(60);
+        });
+    });
+
+    $('btnPreview').addEventListener('click', function () {
+        if (!loaded) return toast('请先载入人像图片（PS 全图 / PS 选区 / 电脑选图）', 'err');
+        if (previewTimer) { clearTimeout(previewTimer); previewTimer = null; }
+        runPreview({ manual: true });
+    });
+
+    async function doExport(format) {
+        if (!loaded) return toast('请先载入人像图片', 'err');
+        if (busy) return;
+        setBusy(true);
+        toast('正在导出 ' + format.toUpperCase() + '…');
+        try {
+            var r = await api.portrait.exportResult({ params: collectParams(activePreset), format: format });
+            if (!r || r.ok === false) {
+                if (r && r.canceled) { toast('已取消导出'); return; }
+                throw new Error((r && r.error) || '导出失败');
+            }
+            lastExport = r.path;
+            toast('已导出：' + r.path + '（' + r.width + '×' + r.height + '，' + (r.ms || 0) + 'ms）', 'ok');
+            log('导出 ' + format.toUpperCase() + '：' + r.path, 'ok');
+        } catch (err) {
+            var msg = err && err.message ? err.message : String(err);
+            toast('导出失败：' + msg, 'err'); log('导出失败：' + msg, 'err');
+        } finally { setBusy(false); }
+    }
+    $('btnExportJpg').addEventListener('click', function () { doExport('jpg'); });
+    $('btnExportPsd').addEventListener('click', function () { doExport('psd'); });
+    $('btnSendPs').addEventListener('click', async function () {
+        if (!lastExport) return toast('请先「导出 JPG」或「导出 PSD」，再送入 Photoshop', 'err');
+        setBusy(true);
+        try {
+            await api.portrait.sendToPs({ filePath: lastExport });
+            toast('已送入 Photoshop', 'ok');
+            log('已送入 Photoshop：' + lastExport, 'ok');
+        } catch (err) {
+            var msg = err && err.message ? err.message : String(err);
+            toast('送入 PS 失败：' + msg, 'err'); log('送入 PS 失败：' + msg, 'err');
+        } finally { setBusy(false); }
+    });
+    $('btnToggleLog').addEventListener('click', function () {
+        var box = $('log');
+        var show = !box.classList.contains('is-show');
+        box.classList.toggle('is-show', show);
+        $('btnToggleLog').textContent = (show ? '▾' : '▸') + ' 查看日志';
+    });
+
+    function paintSide(st) {
+        if (!st) return;
+        var side = st.side || st.preferredSide || 'left';
+        $('btnSideLeft').classList.toggle('is-active', side === 'left');
+        $('btnSideRight').classList.toggle('is-active', side === 'right');
+    }
+    $('btnSideLeft').addEventListener('click', async function () { paintSide(await api.popup.setSide('left')); });
+    $('btnSideRight').addEventListener('click', async function () { paintSide(await api.popup.setSide('right')); });
+    $('btnClose').addEventListener('click', function () { api.popup.close(); });
+    api.popup.getState().then(paintSide).catch(function () {});
+    api.popup.onState(paintSide);
+
+    renderRail();
+    renderSliders();
+    paintPreview();
+})();
+</script>
+</body>
+</html>

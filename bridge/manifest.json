@@ -1,0 +1,49 @@
+{
+    "manifestVersion": 6,
+    "id": "com.zhuang.ai.bridge",
+    "name": "Aurora Studio 桥接端",
+    "version": "1.2.5",
+    "main": "index.html",
+    "host": {
+        "app": "PS",
+        "minVersion": "25.0.0",
+        "data": {
+            "apiVersion": 2
+        }
+    },
+    "entrypoints": [
+        {
+            "type": "panel",
+            "id": "zhuangBridgePanel",
+            "label": {
+                "default": "Aurora 桥接"
+            },
+            "minimumSize": {
+                "width": 220,
+                "height": 180
+            },
+            "maximumSize": {
+                "width": 600,
+                "height": 900
+            },
+            "preferredDockedSize": {
+                "width": 250,
+                "height": 280
+            },
+            "preferredFloatingSize": {
+                "width": 270,
+                "height": 300
+            }
+        }
+    ],
+    "addon": {
+        "name": "TartTone.uxpaddon"
+    },
+    "requiredPermissions": {
+        "enableAddon": true,
+        "network": {
+            "domains": "all"
+        },
+        "localFileSystem": "fullAccess"
+    }
+}

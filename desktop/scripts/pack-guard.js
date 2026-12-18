@@ -26,7 +26,7 @@ const BRIDGE_SRC = path.resolve(ROOT, '..', 'ZHUANG-AI-Bridge');
 /* 与 preload.js 中 ENC_KEY 保持一致 */
 const ENC_KEY_HEX = '9f2c7a41d8b3e6504c1fa7d29e83b5470a6d5c1e8f4b2739d0c6a5e1b8f34d27';
 
-const COPY_ENTRIES = ['main.js', 'preload.js', 'bridge-server.js', 'clash-proxy.js', 'package.json', 'build', 'flow', 'ring', 'renderer', 'scripts'];
+const COPY_ENTRIES = ['main.js', 'preload.js', 'preload-panel.js', 'bridge-server.js', 'clash-proxy.js', 'layer-pack.js', 'ps-script.js', 'popup-dock.js', 'image-options.js', 'package.json', 'build', 'flow', 'ring', 'renderer', 'scripts', 'autofix', 'portrait', 'nodegraph'];
 
 function log(step, msg) {
     console.log('[' + step + '] ' + msg);
@@ -76,8 +76,8 @@ if (process.env.AURORA_TOUR === '1') {
         /* 构建戳：引导的「已完成」标记按构建区分，装了新包第一次打开会再自动走一遍 */
         const buildId = new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14);
         const html = fs.readFileSync(idxPath, 'utf8')
-            .replace('window.AURORA_TUTORIAL = false',
-                "window.AURORA_TUTORIAL = true; window.AURORA_BUILD = '" + buildId + "';");
+            .replace(/window\.AURORA_TUTORIAL\s*=\s*(true|false)/,
+                "window.AURORA_TUTORIAL = true; window.AURORA_BUILD = '" + buildId + "'");
         fs.writeFileSync(idxPath, html, 'utf8');
     }
     const pkgPath = path.join(APP_DIR, 'package.json');

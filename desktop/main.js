@@ -18,6 +18,14 @@ const { PsBridgeServer } = require('./bridge-server');
 const { FlowDrawerController } = require('./flow/flow-drawer');
 const { HuanmengRingController } = require('./ring/ring-window');
 const { GoogleClashProxy, shouldEnableFlowProxy } = require('./clash-proxy');
+const layerPack = require('./layer-pack');
+const psScript = require('./ps-script');
+const { DockablePopup, getPsWindowTracker, stopPsWindowTracker } = require('./popup-dock');
+const { PortraitService } = require('./portrait/service');
+const autofixCtx = require('./autofix/ctx');
+const nodeGraphAdapter = require('./nodegraph/adapter');
+const nodeGraphEngine = require('./nodegraph/engine');
+const nodeGraphPortrait = require('./nodegraph/portrait');
 
 function writeCrashLog(tag, err) {
     try {
@@ -45,7 +53,85 @@ let flowDrawer = null;
 let ringCtrl = null;
 let tray = null;
 let googleClash = null;
+let portraitService = null;
+let popups = {};
 let cachedState = null;
+
+function currentThemeName() {
+    try { return readWindowState().theme || 'gray'; } catch (_) { return 'gray'; }
+}
+function getPopupBounds(key) {
+    try {
+        const ws = readWindowState();
+        return (ws.popupBounds && ws.popupBounds[key]) || null;
+    } catch (_) { return null; }
+}
+function savePopupBounds(key, bounds) {
+    try {
+        const ws = readWindowState();
+        const all = Object.assign({}, ws.popupBounds || {});
+        all[key] = bounds;
+        saveWindowState({ popupBounds: all });
+    } catch (_) {}
+}
+function broadcastToFrames(wc, channel, payload) {
+    if (!wc || wc.isDestroyed()) return;
+    try {
+        const mf = wc.mainFrame;
+        const frames = (mf && Array.isArray(mf.framesInSubtree) && mf.framesInSubtree.length) ? mf.framesInSubtree : null;
+        if (frames) {
+            let sentMain = false;
+            for (const f of frames) {
+                if (f === mf) sentMain = true;
+                try { f.send(channel, payload); } catch (_) {}
+            }
+            if (!sentMain && mf) { try { mf.send(channel, payload); } catch (_) {} }
+        } else {
+            wc.send(channel, payload);
+        }
+    } catch (_) {
+        try { wc.send(channel, payload); } catch (_) {}
+    }
+}
+
+function broadcastPanelTheme(theme) {
+    const t = ['gray', 'white', 'dark'].includes(theme) ? theme : 'gray';
+    const bg = t === 'dark' ? '#1b1b1b' : (t === 'white' ? '#fafafa' : '#f2f2f2');
+    for (const p of Object.values(popups || {})) {
+        if (p && p.win && !p.win.isDestroyed()) {
+            broadcastToFrames(p.win.webContents, 'panel:theme', t);
+            try { p.win.setBackgroundColor(bg); } catch (_) {}
+        }
+    }
+}
+
+function ensurePopups() {
+    if (popups && popups.suite) return popups;
+    const shared = {
+        getMainWindow: () => mainWindow,
+        getAlwaysOnTop: () => readWindowState().alwaysOnTop !== false,
+        getTheme: () => currentThemeName(),
+        onLog: (entry) => sendToRenderer('desktop:log', entry)
+    };
+    const boundsOpts = (key) => ({
+        key,
+        getSavedBounds: () => getPopupBounds(key),
+        saveBounds: (b) => savePopupBounds(key, b)
+    });
+    // 四合一修图工作台：人像精修 / 节点图 / 图层包 / 自动修图 合并到同一个可吸附窗口内
+    popups = {
+        suite: new DockablePopup(Object.assign({}, shared, boundsOpts('suite'), {
+            name: '修图工作台',
+            title: 'Aurora Studio · 修图工作台',
+            filePath: path.join(__dirname, 'renderer', 'panel-suite.html'),
+            preloadPath: path.join(__dirname, 'preload-panel.js'),
+            width: 1280, height: 820, minWidth: 420, minHeight: 480,
+            nodeIntegrationInSubFrames: true,
+            background: '#f6f6f6'
+        }))
+    };
+    return popups;
+}
 let cleanupStarted = false;
 const allowedSaveDirs = new Set();
 
@@ -692,6 +778,7 @@ function registerIpc() {
         if (!isTrustedSender(ev)) return false;
         const t = ['gray', 'white', 'dark'].includes(theme) ? theme : 'gray';
         saveWindowState({ theme: t });
+        broadcastPanelTheme(t);
         return true;
     });
 
@@ -799,6 +886,7 @@ function registerIpc() {
     ipcMain.handle('flow:copy-staged-prompt', () => (flowDrawer ? flowDrawer.copyStagedPrompt() : false));
     ipcMain.handle('flow:save-config', (_ev, patch) => (flowDrawer ? flowDrawer.saveConfig(patch) : null));
     ipcMain.handle('flow:open-external', () => (flowDrawer ? flowDrawer.openExternal() : false));
+    ipcMain.handle('flow:set-side', (_ev, side) => (flowDrawer ? flowDrawer.setSide(side) : null));
 
     /* ---- 内置快捷圆环 ---- */
     ipcMain.handle('ring:get-status', () => (ringCtrl ? ringCtrl.getStatus() : { ready: false }));
@@ -817,6 +905,583 @@ function registerIpc() {
     });
     ipcMain.handle('ring:select-preset', (_ev, payload) => {
         return ringCtrl ? ringCtrl.handleSelectPreset(payload) : false;
+    });
+
+    /* ---- 新增：可吸附弹窗（图层包 / 自动修图 / 人像精修） ---- */
+    function popupStateAll() {
+        const out = {};
+        const list = ensurePopups();
+        for (const k of Object.keys(list)) out[k] = list[k].getState();
+        return out;
+    }
+
+    function broadcastPanelStates() {
+        const st = popupStateAll();
+        sendToRenderer('panel:state', st);
+        for (const p of Object.values(popups)) {
+            if (p && p.win && !p.win.isDestroyed() && p.win.webContents) {
+                try { broadcastToFrames(p.win.webContents, 'popup:state', p.getState()); } catch (_) {}
+            }
+        }
+        return st;
+    }
+
+    function popupNameFromEvent(ev, provided) {
+        ensurePopups();
+        if (provided && popups[provided]) return provided;
+        try {
+            const win = BrowserWindow.fromWebContents(ev.sender);
+            for (const k of Object.keys(popups)) {
+                if (popups[k].win === win) return k;
+            }
+        } catch (_) {}
+        return provided || '';
+    }
+
+    ipcMain.handle('panel:states', () => popupStateAll());
+    ipcMain.handle('panel:get-theme', () => currentThemeName());
+    ipcMain.handle('panel:toggle', async (ev, name, open) => {
+        const key = popupNameFromEvent(ev, name);
+        const p = popups[key];
+        if (!p) throw new Error('未知面板：' + name);
+        const res = await p.toggle(typeof open === 'boolean' ? open : undefined);
+        broadcastPanelStates();
+        return res;
+    });
+    ipcMain.handle('panel:set-side', (ev, name, side) => {
+        const key = popupNameFromEvent(ev, name);
+        const p = popups[key];
+        if (!p) throw new Error('未知面板：' + name);
+        const st = p.setSide(side);
+        broadcastPanelStates();
+        return st;
+    });
+    ipcMain.handle('panel:state', (ev, name) => {
+        const key = popupNameFromEvent(ev, name);
+        return popups[key] ? popups[key].getState() : null;
+    });
+    ipcMain.handle('shell:reveal', (_ev, targetPath) => {
+        try { shell.showItemInFolder(path.resolve(String(targetPath || ''))); return true; } catch (_) { return false; }
+    });
+    ipcMain.handle('shell:open-path', async (_ev, targetPath) => {
+        try { return await shell.openPath(path.resolve(String(targetPath || ''))); } catch (err) { return String(err && err.message || err); }
+    });
+
+    /* ---- 图层包 → Photoshop 分层文档 → 导出 PSD ---- */
+    function bridgeCall(method, params, timeoutMs = 180000) {
+        if (!bridgeServer) throw new Error('本地桥接服务未就绪');
+        return bridgeServer.call(method, params, timeoutMs);
+    }
+
+    /**
+     * 建层并导出 PSD：UXP 桥接已连接时走桥接（PS 内 UXP DOM），
+     * 否则回退到 Photoshop 原生 ExtendScript/COM（同为 PS 自身脚本建层）。
+     */
+    async function importLayerPackAndExport(parsed, outPath) {
+        const connected = !!(bridgeServer && typeof bridgeServer.getStatus === 'function' && bridgeServer.getStatus().connected);
+        if (connected) {
+            try {
+                const imp = await bridgeCall('importLayerPack', { manifest: parsed }, 300000);
+                let exp = null;
+                if (outPath) exp = await bridgeCall('exportPsd', { documentId: imp.docId, outPath }, 180000);
+                return { imp: imp, exp: exp, engine: 'uxp-bridge' };
+            } catch (bridgeErr) {
+                sendToRenderer('desktop:log', { level: 'warn', scope: '图层包', message: 'UXP 桥接建层失败，回退 Photoshop ExtendScript：' + (bridgeErr && bridgeErr.message || bridgeErr) });
+            }
+        }
+        const r = await psScript.buildLayerPackAndExport(parsed, outPath);
+        return {
+            imp: {
+                ok: true,
+                docId: r.docId || 0,
+                name: r.name,
+                layerCount: r.layerCount,
+                groupCount: r.groupCount,
+                placed: [],
+                tree: r.tree || [],
+                engine: r.engine
+            },
+            exp: r.exported,
+            engine: r.engine
+        };
+    }
+
+    ipcMain.handle('layerpack:pick', async (_ev, kind) => {
+        const isFile = kind === 'json';
+        const res = await dialog.showOpenDialog(mainWindow || undefined, {
+            title: isFile ? '选择 layer_pack.json' : '选择图层包文件夹',
+            properties: isFile ? ['openFile'] : ['openDirectory', 'createDirectory'],
+            filters: isFile ? [{ name: '图层包清单', extensions: ['json'] }] : undefined
+        });
+        if (res.canceled || !res.filePaths || !res.filePaths.length) return '';
+        return res.filePaths[0];
+    });
+
+    ipcMain.handle('layerpack:pick-save', async (_ev, defaultName) => {
+        const base = String(defaultName || '图层包').replace(/[\\/:*?"<>|]/g, '_') || '图层包';
+        const res = await dialog.showSaveDialog(mainWindow || undefined, {
+            title: '导出 PSD 到',
+            defaultPath: path.join(app.getPath('documents'), base + '.psd'),
+            filters: [{ name: 'Photoshop 文档', extensions: ['psd'] }]
+        });
+        if (res.canceled || !res.filePath) return '';
+        return res.filePath;
+    });
+
+    ipcMain.handle('layerpack:parse', async (_ev, packPath) => {
+        const parsed = layerPack.parseLayerPack(packPath);
+        function brief(nodes) {
+            return (nodes || []).map((n) => n.type === 'group'
+                ? { type: 'group', name: n.name, visible: n.visible !== false, opacity: n.opacity, blendMode: n.blendMode, children: brief(n.children) }
+                : { type: 'layer', name: n.name, file: path.basename(n.filePath || ''), x: n.x, y: n.y, visible: n.visible !== false, opacity: n.opacity, blendMode: n.blendMode });
+        }
+        return {
+            ok: true,
+            packPath: parsed.manifestPath,
+            rootDir: parsed.rootDir,
+            name: parsed.name,
+            width: parsed.width,
+            height: parsed.height,
+            resolution: parsed.resolution,
+            stackOrder: parsed.stackOrder,
+            stats: parsed.stats,
+            warnings: parsed.warnings || [],
+            layers: brief(parsed.layers)
+        };
+    });
+
+    ipcMain.handle('layerpack:create-demo', async (_ev, targetDir) => {
+        const dir = targetDir || path.join(app.getPath('documents'), 'Aurora-图层包演示');
+        const r = layerPack.createDemoPack(dir);
+        return { ok: true, dir: r.dir, manifestPath: r.manifestPath };
+    });
+
+    ipcMain.handle('layerpack:import', async (_ev, payload) => {
+        const p = payload || {};
+        if (!p.packPath) throw new Error('请先选择图层包文件夹或 layer_pack.json');
+        const parsed = layerPack.parseLayerPack(p.packPath);
+        let outPath = p.outPath ? path.resolve(String(p.outPath)) : '';
+        if (outPath && !/\.psd$/i.test(outPath)) outPath += '.psd';
+        if (!outPath) outPath = path.join(parsed.rootDir, (String(parsed.name || '图层包').replace(/[\\/:*?"<>|]/g, '_')) + '.psd');
+        fs.mkdirSync(path.dirname(outPath), { recursive: true });
+        if (!fs.existsSync(outPath)) fs.writeFileSync(outPath, Buffer.alloc(0));
+        const t0 = Date.now();
+        const imported = await importLayerPackAndExport(parsed, outPath);
+        const imp = imported.imp;
+        const exp = imported.exp;
+        const report = {
+            ok: true,
+            engine: imported.engine,
+            packPath: parsed.manifestPath,
+            packDir: parsed.rootDir,
+            name: imp.name || parsed.name,
+            docId: imp.docId,
+            canvas: { width: parsed.width, height: parsed.height, resolution: parsed.resolution },
+            layerCount: imp.layerCount,
+            groupCount: imp.groupCount,
+            placed: imp.placed || [],
+            tree: imp.tree || [],
+            outPath,
+            exported: exp,
+            warnings: parsed.warnings || [],
+            elapsedMs: Date.now() - t0,
+            finishedAt: new Date().toISOString()
+        };
+        try {
+            if (p.writeLog !== false) fs.writeFileSync(outPath + '.import.json', JSON.stringify(report, null, 2), 'utf8');
+        } catch (_) {}
+        sendToRenderer('desktop:log', { level: 'ok', scope: '图层包', message: '已导入 ' + report.name + '：' + report.layerCount + ' 层 / ' + report.groupCount + ' 组，PSD → ' + outPath + '（' + report.elapsedMs + 'ms）' });
+        return report;
+    });
+
+    /* ---- 人像精修（本地 ONNX 模型） ---- */
+    ipcMain.handle('portrait:pick-image', async (_ev) => {
+        const res = await dialog.showOpenDialog(mainWindow || undefined, {
+            title: '选择人像图片',
+            properties: ['openFile'],
+            filters: [{ name: '图片', extensions: ['jpg', 'jpeg', 'png', 'webp'] }]
+        });
+        if (res.canceled || !res.filePaths || !res.filePaths.length) return '';
+        return res.filePaths[0];
+    });
+
+    ipcMain.handle('portrait:load', async (_ev, payload) => {
+        if (!portraitService) throw new Error('人像精修服务未初始化');
+        const p = payload || {};
+        const st = await portraitService.loadImage(p.filePath, p.options || {});
+        try {
+            const pv = fs.readFileSync(st.previewPath);
+            st.previewDataUrl = 'data:image/png;base64,' + pv.toString('base64');
+        } catch (_) { st.previewDataUrl = ''; }
+        try {
+            const mp = fs.readFileSync(st.mapsPath);
+            st.mapsDataUrl = 'data:image/png;base64,' + mp.toString('base64');
+        } catch (_) { st.mapsDataUrl = ''; }
+        return st;
+    });
+
+    ipcMain.handle('portrait:load-ps', async (_ev, payload) => {
+        if (!portraitService) throw new Error('人像精修服务未初始化');
+        const p = payload || {};
+        const mode = p.mode === 'selection' ? 'selection' : 'full';
+        if (!bridgeServer || typeof bridgeServer.getStatus !== 'function' || !bridgeServer.getStatus().connected) {
+            throw new Error('Photoshop 桥接未连接，请先在 PS 中打开「Aurora 桥接」面板');
+        }
+        const ctx = await bridgeCall('getContext', {}, 30000);
+        if (!ctx || !ctx.doc) throw new Error('Photoshop 当前没有打开的文档');
+        let bounds;
+        if (mode === 'selection') {
+            if (!ctx.hasSelection || !ctx.bounds) throw new Error('当前没有选区，请先在 Photoshop 里框选要精修的区域');
+            bounds = ctx.bounds;
+        } else {
+            const cb = ctx.canvasBounds;
+            const dw = Number(ctx.doc.width) || 0;
+            const dh = Number(ctx.doc.height) || 0;
+            if (cb) bounds = cb;
+            else if (dw > 0 && dh > 0) bounds = { left: 0, top: 0, right: dw, bottom: dh, width: dw, height: dh };
+            else throw new Error('无法读取 Photoshop 文档尺寸');
+        }
+        const cap = await bridgeCall('captureSelectionBase64', {
+            bounds: bounds,
+            documentId: ctx.doc.id,
+            maxDimension: 4096
+        }, 120000);
+        const b64 = cap && cap.base64 ? String(cap.base64) : '';
+        if (!b64) throw new Error('未能从 Photoshop 采集图像像素');
+        const buf = Buffer.from(b64.replace(/^data:image\/\w+;base64,/, ''), 'base64');
+        if (!buf.length) throw new Error('Photoshop 返回的图像为空');
+        const isPng = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47;
+        const isWebp = buf.slice(0, 4).toString('ascii') === 'RIFF' && buf.slice(8, 12).toString('ascii') === 'WEBP';
+        const ext = isPng ? '.png' : (isWebp ? '.webp' : '.jpg');
+        const tmpDir = path.join(os.tmpdir(), 'aurora-portrait');
+        fs.mkdirSync(tmpDir, { recursive: true });
+        const filePath = path.join(tmpDir, 'ps-' + mode + '-' + Date.now() + ext);
+        fs.writeFileSync(filePath, buf);
+        const st = await portraitService.loadImage(filePath, p.options || {});
+        st.source = mode === 'selection' ? 'ps-selection' : 'ps-full';
+        st.sourceLabel = mode === 'selection' ? 'Photoshop 选区' : ('Photoshop 全图 · ' + (ctx.doc.name || '未命名'));
+        try { st.previewDataUrl = 'data:image/png;base64,' + fs.readFileSync(st.previewPath).toString('base64'); } catch (_) { st.previewDataUrl = ''; }
+        try { st.mapsDataUrl = 'data:image/png;base64,' + fs.readFileSync(st.mapsPath).toString('base64'); } catch (_) { st.mapsDataUrl = ''; }
+        return st;
+    });
+
+    ipcMain.handle('portrait:preview', async (_ev, payload) => {
+        if (!portraitService) throw new Error('人像精修服务未初始化');
+        const p = payload || {};
+        const r = await portraitService.preview(p.params, p.options || {});
+        try {
+            r.previewDataUrl = 'data:image/jpeg;base64,' + fs.readFileSync(r.previewPath).toString('base64');
+        } catch (_) { r.previewDataUrl = ''; }
+        return r;
+    });
+
+    ipcMain.handle('portrait:export', async (_ev, payload) => {
+        if (!portraitService) throw new Error('人像精修服务未初始化');
+        const p = payload || {};
+        const fmt = String(p.format || 'jpg').toLowerCase() === 'psd' ? 'psd' : 'jpg';
+        let outPath = p.outPath ? path.resolve(String(p.outPath)) : '';
+        if (!outPath) {
+            const cur = portraitService.getState();
+            const baseName = String((cur && cur.name) || 'portrait').replace(/\.[^.]+$/, '') + '-retouched.' + fmt;
+            const res = await dialog.showSaveDialog(mainWindow || undefined, {
+                title: '导出精修结果',
+                defaultPath: path.join(app.getPath('pictures'), baseName),
+                filters: fmt === 'psd' ? [{ name: 'Photoshop 文档', extensions: ['psd'] }] : [{ name: 'JPEG 图片', extensions: ['jpg'] }]
+            });
+            if (res.canceled || !res.filePath) return { ok: false, canceled: true };
+            outPath = res.filePath;
+        }
+        return portraitService.exportResult(p.params, outPath, fmt, p.quality);
+    });
+
+    ipcMain.handle('portrait:send-to-ps', async (_ev, payload) => {
+        const p = payload || {};
+        if (!p.filePath || !fs.existsSync(p.filePath)) throw new Error('找不到要送入 Photoshop 的文件');
+        const ext = path.extname(p.filePath).toLowerCase();
+        const mimeType = ext === '.png' ? 'image/png' : (ext === '.webp' ? 'image/webp' : 'image/jpeg');
+        const url = pathToFileURL(p.filePath).href;
+        return bridgeCall('placeOrOpen', {
+            filePath: p.filePath,
+            fileUrl: url,
+            mimeType,
+            width: Number(p.width) || 0,
+            height: Number(p.height) || 0,
+            options: { smartObject: true }
+        }, 180000);
+    });
+
+    /* ---- 自动修图（橙子AI核心 + 插件渠道 + PS 建层导出 PSD） ---- */
+    async function readRendererSettings() {
+        try {
+            if (!mainWindow || mainWindow.isDestroyed()) return {};
+            const raw = await mainWindow.webContents.executeJavaScript('localStorage.getItem("huanmeng_config")');
+            const cfg = JSON.parse(raw || '{}');
+            return (cfg && cfg.settings) || {};
+        } catch (_) { return {}; }
+    }
+
+    async function buildPsdFromLayerPack(packDir, outPath) {
+        const parsed = layerPack.parseLayerPack(packDir);
+        fs.mkdirSync(path.dirname(outPath), { recursive: true });
+        const imported = await importLayerPackAndExport(parsed, outPath);
+        return {
+            ok: true, engine: imported.engine, docId: imported.imp.docId,
+            layerCount: imported.imp.layerCount, groupCount: imported.imp.groupCount,
+            outPath, exported: imported.exp
+        };
+    }
+
+    ipcMain.handle('autofix:defaults', () => ({
+        steps: autofixCtx.DEFAULT_STEPS,
+        parts: Object.keys(autofixCtx.PART_DEF_TEXT || {}),
+        partLabels: { full: '全图', face: '脸部', hair: '头发', upper: '上半身', chest: '胸部', lower: '下半身', top: '竖构图-上', bottom: '竖构图-下', left: '横构图-左', center: '横构图-中', right: '横构图-右', bg: '背景' }
+    }));
+
+    ipcMain.handle('autofix:pick-dir', async (_ev, kind) => {
+        const res = await dialog.showOpenDialog(mainWindow || undefined, {
+            title: kind === 'out' ? '选择成品输出文件夹' : '选择原图文件夹',
+            properties: ['openDirectory', 'createDirectory']
+        });
+        if (res.canceled || !res.filePaths || !res.filePaths.length) return { ok: false };
+        const dir = res.filePaths[0];
+        let count = 0;
+        if (kind !== 'out') {
+            try {
+                const core = require('./autofix/autofix');
+                count = core.scanDir(dir, false).length;
+            } catch (_) {}
+        }
+        return { ok: true, dir, count };
+    });
+
+    ipcMain.handle('autofix:scan', (_ev, dir, recursive) => {
+        const core = require('./autofix/autofix');
+        return { count: core.scanDir(dir || '', !!recursive).length };
+    });
+
+    ipcMain.handle('autofix:stop', () => {
+        try { require('./autofix/autofix').stop(); } catch (_) {}
+        return { ok: true };
+    });
+
+    ipcMain.handle('autofix:run', async (_ev, recipe) => {
+        const settings = await readRendererSettings();
+        autofixCtx.configure({
+            getSettings: () => settings,
+            emit: (ev) => {
+                if (ev.type === 'log') {
+                    sendToRenderer('desktop:log', { level: ev.level === 'err' ? 'err' : (ev.level === 'ok' ? 'ok' : 'info'), scope: '自动修图', message: ev.message });
+                }
+                for (const w of BrowserWindow.getAllWindows()) {
+                    if (!w.isDestroyed() && w.webContents) {
+                        try { broadcastToFrames(w.webContents, 'autofix:event', ev); } catch (_) {}
+                    }
+                }
+            },
+            buildPsdFromLayerPack
+        });
+        autofixCtx.refreshConfig(settings);
+        const core = require('./autofix/autofix');
+        const r = await core.run(recipe || {});
+        if (r && r.ok !== false) {
+            sendToRenderer('desktop:log', { level: 'ok', scope: '自动修图', message: '批次完成：成功 ' + (r.done || 0) + ' 张' + (r.fail ? '，失败 ' + r.fail : '') });
+        }
+        return r;
+    });
+
+    /* ---- 节点图 JSON → 当前 PS 文档执行 ---- */
+    const nodeGraphState = { running: false, abort: false, graphPath: '', raw: null, outDir: '', result: null };
+
+    function broadcastNodeGraph(ev) {
+        for (const w of BrowserWindow.getAllWindows()) {
+            if (!w.isDestroyed() && w.webContents) {
+                try { broadcastToFrames(w.webContents, 'nodegraph:event', ev); } catch (_) {}
+            }
+        }
+    }
+
+    function analyzeForUi(raw, graphPath) {
+        const a = nodeGraphAdapter.analyzeGraph(raw, { requireFull: true });
+        const nodeList = (a.nodes || []).map((n) => {
+            let paramsSummary;
+            if (n.type === 'portrait') {
+                const active = nodeGraphAdapter.portraitActiveGroups(n.params);
+                paramsSummary = active.length ? ('已设组：' + active.join(' / ')) : '未设置人像参数（全部为 0）';
+            } else {
+                paramsSummary = Object.keys(n.params || {}).filter((k) => k !== '_extra').slice(0, 4).map((k) => k + '=' + String(Array.isArray(n.params[k]) ? n.params[k].join(',') : (typeof n.params[k] === 'object' ? JSON.stringify(n.params[k]) : n.params[k])).slice(0, 34)).join(' · ');
+            }
+            return {
+                id: n.id, type: n.type, rawType: n.rawType, label: n.label,
+                supported: n.supported,
+                status: n.supported ? 'supported' : 'placeholder',
+                paramsSummary
+            };
+        });
+        return {
+            ok: a.ok,
+            error: a.error || '',
+            path: graphPath || '',
+            name: a.graph ? a.graph.name : '未命名节点图',
+            description: a.graph ? a.graph.description : '',
+            settings: a.settings || {},
+            order: a.order || [],
+            nodes: nodeList,
+            edges: (a.edges || []).length,
+            warnings: a.warnings || [],
+            issues: a.issues || [],
+            runnable: !!a.runnable && nodeList.some((n) => n.type === 'input') && nodeList.some((n) => n.type === 'output'),
+            supportedCount: nodeList.filter((n) => n.supported).length,
+            placeholderCount: nodeList.filter((n) => !n.supported).length,
+            graphRaw: (a && a.graph) ? a.graph : raw
+        };
+    }
+
+    ipcMain.handle('nodegraph:pick-json', async () => {
+        const res = await dialog.showOpenDialog(mainWindow || undefined, {
+            title: '选择节点图 JSON',
+            properties: ['openFile'],
+            filters: [{ name: '节点图 JSON', extensions: ['json'] }]
+        });
+        if (res.canceled || !res.filePaths || !res.filePaths.length) return { ok: false, canceled: true };
+        const graphPath = res.filePaths[0];
+        try {
+            const raw = JSON.parse(fs.readFileSync(graphPath, 'utf8').replace(/^\uFEFF/, ''));
+            nodeGraphState.graphPath = graphPath;
+            nodeGraphState.raw = raw;
+            return Object.assign({ canceled: false }, analyzeForUi(raw, graphPath));
+        } catch (err) {
+            return { ok: false, error: '读取节点图失败：' + (err && err.message || err), path: graphPath };
+        }
+    });
+
+    ipcMain.handle('nodegraph:parse', async (_ev, graphPath) => {
+        try {
+            if (!graphPath || !fs.existsSync(graphPath)) return { ok: false, error: '节点图文件不存在：' + graphPath };
+            const raw = JSON.parse(fs.readFileSync(graphPath, 'utf8').replace(/^\uFEFF/, ''));
+            nodeGraphState.graphPath = graphPath;
+            nodeGraphState.raw = raw;
+            return Object.assign({ canceled: false }, analyzeForUi(raw, graphPath));
+        } catch (err) {
+            return { ok: false, error: '读取节点图失败：' + (err && err.message || err) };
+        }
+    });
+
+    ipcMain.handle('nodegraph:save-json', async (_ev, payload) => {
+        const p = payload || {};
+        const graph = p.graph || p;
+        if (!graph || !Array.isArray(graph.nodes)) return { ok: false, error: '节点图数据无效' };
+        const suggested = String(p.fileName || 'aurora-nodegraph.json').replace(/[\\/:*?"<>|]/g, '_');
+        let target = p.filePath ? path.resolve(String(p.filePath)) : '';
+        if (!target) {
+            const res = await dialog.showSaveDialog(mainWindow || undefined, {
+                title: '导出节点图 JSON',
+                defaultPath: path.join(app.getPath('documents'), suggested),
+                filters: [{ name: '节点图 JSON', extensions: ['json'] }]
+            });
+            if (res.canceled || !res.filePath) return { ok: false, canceled: true };
+            target = res.filePath;
+        }
+        try {
+            fs.mkdirSync(path.dirname(target), { recursive: true });
+            fs.writeFileSync(target, JSON.stringify(graph, null, 2), 'utf8');
+            return { ok: true, path: target };
+        } catch (err) {
+            return { ok: false, error: '保存节点图失败：' + (err && err.message || err) };
+        }
+    });
+
+    ipcMain.handle('nodegraph:pick-out', async () => {
+        const res = await dialog.showOpenDialog(mainWindow || undefined, {
+            title: '选择节点图输出文件夹',
+            properties: ['openDirectory', 'createDirectory']
+        });
+        if (res.canceled || !res.filePaths || !res.filePaths.length) return { ok: false, canceled: true };
+        const dir = res.filePaths[0];
+        allowedSaveDirs.add(path.resolve(dir));
+        return { ok: true, dir };
+    });
+
+    ipcMain.handle('nodegraph:stop', () => {
+        nodeGraphState.abort = true;
+        return { ok: true };
+    });
+
+    ipcMain.handle('nodegraph:status', () => ({
+        running: nodeGraphState.running,
+        graphPath: nodeGraphState.graphPath,
+        outDir: nodeGraphState.outDir,
+        result: nodeGraphState.result ? {
+            ok: nodeGraphState.result.ok,
+            status: nodeGraphState.result.status,
+            error: nodeGraphState.result.error,
+            outDir: nodeGraphState.result.outDir,
+            psdPath: nodeGraphState.result.psdPath,
+            jpgPath: nodeGraphState.result.jpgPath,
+            nodes: nodeGraphState.result.nodes
+        } : null
+    }));
+
+    ipcMain.handle('nodegraph:run', async (_ev, payload) => {
+        const req = payload || {};
+        if (nodeGraphState.running) return { ok: false, error: '已有节点图在执行中' };
+        let raw = req.rawGraph || nodeGraphState.raw;
+        let graphPath = req.graphPath || nodeGraphState.graphPath;
+        if (req.graphPath) {
+            try {
+                raw = JSON.parse(fs.readFileSync(req.graphPath, 'utf8').replace(/^\uFEFF/, ''));
+                graphPath = req.graphPath;
+                nodeGraphState.graphPath = graphPath;
+                nodeGraphState.raw = raw;
+            } catch (err) {
+                return { ok: false, error: '读取节点图失败：' + (err && err.message || err) };
+            }
+        }
+        if (!raw) return { ok: false, error: '请先导入节点图 JSON' };
+        nodeGraphState.running = true;
+        nodeGraphState.abort = false;
+        nodeGraphState.result = null;
+        nodeGraphState.outDir = req.outDir || '';
+        try {
+            const settings = await readRendererSettings();
+            autofixCtx.configure({
+                getSettings: () => settings,
+                emit: (ev) => {
+                    if (ev.type === 'log') sendToRenderer('desktop:log', { level: ev.level === 'err' ? 'err' : (ev.level === 'ok' ? 'ok' : 'info'), scope: '节点图', message: ev.message });
+                },
+                buildPsdFromLayerPack
+            });
+            autofixCtx.refreshConfig(settings);
+            const mockOpt = req.mock === true ? true : (req.mock === false ? false : undefined);
+            const r = await nodeGraphEngine.runGraph({
+                rawGraph: raw,
+                outDir: req.outDir || '',
+                ctx: autofixCtx,
+                mock: mockOpt,
+                skipColor: !!req.skipColor,
+                onEvent: (ev) => broadcastNodeGraph(ev),
+                isStopped: () => nodeGraphState.abort
+            });
+            nodeGraphState.result = r;
+            nodeGraphState.outDir = r.outDir || nodeGraphState.outDir;
+            sendToRenderer('desktop:log', {
+                level: r.ok ? 'ok' : 'err', scope: '节点图',
+                message: r.ok ? ('节点图执行完成：' + path.basename(r.psdPath || '') + ' + ' + path.basename(r.jpgPath || '')) : ('节点图执行失败/中止：' + (r.error || r.status))
+            });
+            return Object.assign({}, r, { manifest: undefined });
+        } catch (err) {
+            const msg = err && err.message ? err.message : String(err);
+            sendToRenderer('desktop:log', { level: 'err', scope: '节点图', message: '执行异常：' + msg });
+            return { ok: false, status: 'failed', error: msg };
+        } finally {
+            nodeGraphState.running = false;
+        }
+    });
+
+    ipcMain.handle('nodegraph:reveal', (_ev, targetPath) => {
+        try { shell.showItemInFolder(path.resolve(String(targetPath || nodeGraphState.outDir || ''))); return true; } catch (_) { return false; }
+    });
+    ipcMain.handle('nodegraph:open-path', async (_ev, targetPath) => {
+        try { return await shell.openPath(path.resolve(String(targetPath || nodeGraphState.outDir || ''))); } catch (err) { return String(err && err.message || err); }
     });
 
     /* ---- 原生文件系统与剪贴板 ---- */
@@ -1122,6 +1787,7 @@ if (!gotLock) {
 
         flowDrawer = new FlowDrawerController({
             getMainWindow: () => mainWindow,
+            getPsBounds: () => getPsWindowTracker().getBounds(),
             getAlwaysOnTop: () => readWindowState().alwaysOnTop !== false,
             onLog: (entry) => sendToRenderer('desktop:log', entry),
             onStateChange: (st) => {
@@ -1146,6 +1812,18 @@ if (!gotLock) {
                 rebuildTrayMenu();
             }
         });
+
+        portraitService = new PortraitService({
+            onLog: (entry) => sendToRenderer('desktop:log', entry)
+        });
+        ensurePopups();
+        getPsWindowTracker().onBounds(() => {
+            if (flowDrawer) flowDrawer.followAnchor();
+            for (const p of Object.values(popups)) {
+                if (p && p.isOpen) p.syncPositionToMain();
+            }
+        });
+        getPsWindowTracker().start();
 
         googleClash = new GoogleClashProxy({
             session: session.defaultSession,
@@ -1199,6 +1877,12 @@ if (!gotLock) {
                 if (ringCtrl) ringCtrl.stop();
                 if (bridgeServer) bridgeServer.stop();
                 if (flowDrawer) await Promise.race([flowDrawer.stop(), new Promise((r) => setTimeout(r, 1500))]);
+                try { stopPsWindowTracker(); } catch (ignore) {}
+                for (const p of Object.values(popups || {})) {
+                    try { p.destroy(); } catch (ignore) {}
+                }
+                if (portraitService) portraitService.dispose();
+                try { nodeGraphPortrait.disposePortraitService(); } catch (ignore) {}
                 if (googleClash) await Promise.race([googleClash.shutdown(), new Promise((r) => setTimeout(r, 5000))]);
             } catch (ignore) {}
             app.exit(0);

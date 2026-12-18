@@ -37,6 +37,7 @@ const DRAWER_GAP = 4;
 class FlowDrawerController {
     constructor(options = {}) {
         this.getMainWindow = typeof options.getMainWindow === 'function' ? options.getMainWindow : () => null;
+        this.getPsBounds = typeof options.getPsBounds === 'function' ? options.getPsBounds : () => null;
         this.getAlwaysOnTop = typeof options.getAlwaysOnTop === 'function' ? options.getAlwaysOnTop : () => true;
         this.onLog = typeof options.onLog === 'function' ? options.onLog : () => {};
         this.onStateChange = typeof options.onStateChange === 'function' ? options.onStateChange : () => {};
@@ -53,6 +54,7 @@ class FlowDrawerController {
         this.detached = false;
         this.drawerWidth = DEFAULT_DRAWER_WIDTH;
         this.currentSide = 'left';
+        this.preferredSide = 'auto'; // 'auto' | 'left' | 'right'
         this.hasFlowCookie = false;
         this.completedReturns = 0;
         this.currentStatusText = '就绪';
@@ -122,6 +124,8 @@ class FlowDrawerController {
             drawerOpen: this.drawerOpen,
             detached: this.detached,
             side: this.currentSide,
+            preferredSide: this.preferredSide,
+            psAnchored: !!this.getPsBounds(),
             embedded,
             completedReturns: this.completedReturns,
             busy: this.currentBusy,
@@ -221,7 +225,10 @@ class FlowDrawerController {
 
     computeDockedBounds() {
         const mainWin = this.getMainWindow();
-        if (!mainWin || mainWin.isDestroyed()) {
+        // 优先吸附 Photoshop 主窗口；PS 不可见时回退到主工作台窗口
+        const psBounds = this.getPsBounds();
+        const anchorRect = psBounds || ((mainWin && !mainWin.isDestroyed()) ? mainWin.getBounds() : null);
+        if (!anchorRect) {
             const primary = screen.getPrimaryDisplay().workArea;
             return {
                 x: Math.round(primary.x + (primary.width - DEFAULT_DRAWER_WIDTH) / 2),
@@ -231,14 +238,16 @@ class FlowDrawerController {
                 side: 'left'
             };
         }
-        const mb = mainWin.getBounds();
+        const mb = anchorRect;
         const display = screen.getDisplayMatching(mb);
         const wa = display.workArea;
         const spaceLeft = mb.x - wa.x;
         const spaceRight = (wa.x + wa.width) - (mb.x + mb.width);
-        const side = spaceLeft >= spaceRight ? 'left' : 'right';
+        const side = (this.preferredSide === 'left' || this.preferredSide === 'right')
+            ? this.preferredSide
+            : (spaceLeft >= spaceRight ? 'left' : 'right');
         const rawAvail = Math.max(spaceLeft, spaceRight) - DRAWER_GAP - 6;
-        // 窄屏时尽量不遮挡主窗口，最小可收缩到 420px
+        // 窄屏时尽量不遮挡目标窗口，最小可收缩到 420px
         const minW = rawAvail >= 540 ? 540 : Math.max(420, rawAvail);
         const targetW = Math.max(minW, Math.min(this.drawerWidth || DEFAULT_DRAWER_WIDTH, Math.max(minW, rawAvail)));
         const targetH = Math.max(500, Math.min(mb.height, wa.height));
@@ -248,6 +257,14 @@ class FlowDrawerController {
         x = Math.max(wa.x + 4, Math.min(x, wa.x + wa.width - targetW - 4));
         const y = Math.max(wa.y, Math.min(mb.y, wa.y + wa.height - targetH));
         return { x: Math.round(x), y: Math.round(y), width: Math.round(targetW), height: Math.round(targetH), side };
+    }
+
+    setSide(side) {
+        if (side === 'auto') this.preferredSide = 'auto';
+        else if (side === 'left' || side === 'right') this.preferredSide = side;
+        if (this.drawerOpen && !this.detached) this.syncPositionToMain();
+        this.broadcastState();
+        return { side: this.currentSide, preferredSide: this.preferredSide };
     }
 
     syncPositionToMain() {
@@ -342,6 +359,30 @@ class FlowDrawerController {
                 this.layoutFlowView();
             });
 
+            // 手动拖动后靠近 Photoshop 左右边缘自动吸附
+            win.on('moved', () => {
+                if (!this.drawerOpen || this.detached || this.isSyncingBounds) return;
+                if (this._snapTimer) clearTimeout(this._snapTimer);
+                this._snapTimer = setTimeout(() => {
+                    this._snapTimer = null;
+                    if (!this.drawerWindow || this.drawerWindow.isDestroyed() || !this.drawerOpen) return;
+                    const psBounds = this.getPsBounds();
+                    const mainWin = this.getMainWindow();
+                    const anchor = psBounds || ((mainWin && !mainWin.isDestroyed()) ? mainWin.getBounds() : null);
+                    if (!anchor) return;
+                    const cur = this.drawerWindow.getBounds();
+                    const threshold = 26;
+                    let side = null;
+                    if (Math.abs(cur.x - (anchor.x - cur.width - DRAWER_GAP)) <= threshold) side = 'left';
+                    else if (Math.abs(cur.x - (anchor.x + anchor.width + DRAWER_GAP)) <= threshold) side = 'right';
+                    if (side) {
+                        this.preferredSide = side;
+                        this.syncPositionToMain();
+                        this.emitLog('info', 'Flow 弹窗已吸附到' + (psBounds ? ' Photoshop ' : '主窗口') + (side === 'left' ? '左侧' : '右侧'));
+                    }
+                }, 160);
+            });
+
             win.on('close', (ev) => {
                 if (!app.isQuitting) {
                     ev.preventDefault();
@@ -396,6 +437,11 @@ class FlowDrawerController {
     async toggleDrawer(forceOpen) {
         const want = typeof forceOpen === 'boolean' ? forceOpen : !this.drawerOpen;
         return want ? this.openDrawer(true) : this.closeDrawer();
+    }
+
+    /** 随 Photoshop 窗口移动时保持贴边（由主进程定时/追踪器触发）。 */
+    followAnchor() {
+        if (this.drawerOpen && !this.detached) this.syncPositionToMain();
     }
 
     setDetached(val) {

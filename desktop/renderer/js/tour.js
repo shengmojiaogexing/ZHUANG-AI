@@ -1,6 +1,6 @@
 /* Aurora Studio · 新手引导（教程版专用）
  * 仅在 window.AURORA_TUTORIAL 为 true 时生效：首次启动自动走一遍，
- * 之后可点右下角「新手引导」重新播放。引导只做高亮与讲解，不改任何业务数据。
+ * 完成后清理全部引导元素，之后可在「设置 → 新手引导」重新播放。引导只做高亮与讲解，不改任何业务数据。
  */
 (function (root) {
     'use strict';
@@ -23,6 +23,13 @@
     var steps = [];
     var idx = 0;
     var ui = null;
+    var timers = [];
+
+    function clearTimers() {
+        while (timers.length) {
+            try { clearTimeout(timers.pop()); } catch (ignore) {}
+        }
+    }
 
     function q(sel) {
         try { return document.querySelector(sel); } catch (ignore) { return null; }
@@ -133,7 +140,7 @@
         },
         {
             title: '引导结束，开始用吧',
-            body: '随时可以点右下角的「新手引导」重新播放。配置、预设、历史、日志都在左侧导航里。',
+            body: '之后可以在「设置 → 新手引导」重新播放。配置、预设、历史、日志都在左侧导航里。',
             target: null
         }
     ];
@@ -241,6 +248,7 @@
         box.next.textContent = idx === steps.length - 1 ? '完成' : '下一步';
 
         var place = function () {
+            if (!box || !box.mask || !box.mask.parentNode) return;
             var el = resolveTarget(step);
             var tipW = 344;
             var tipH = box.tip.offsetHeight || 150;
@@ -278,12 +286,20 @@
             box.tip.style.top = top + 'px';
         };
         /* 等页面切换/渲染完成后再定位一次，避免高亮框落在旧坐标上 */
+        clearTimers();
         place();
-        setTimeout(place, step.timeout || 160);
-        setTimeout(place, (step.timeout || 160) + 260);
+        timers.push(setTimeout(place, step.timeout || 160));
+        timers.push(setTimeout(place, (step.timeout || 160) + 260));
+    }
+
+    function removeReplayButton() {
+        var old = document.getElementById('auroraTourReplay');
+        if (old && old.parentNode) old.parentNode.removeChild(old);
     }
 
     function cleanup() {
+        clearTimers();
+        removeReplayButton();
         if (!ui) return;
         if (ui.mask.parentNode) ui.mask.parentNode.removeChild(ui.mask);
         if (ui.hole.parentNode) ui.hole.parentNode.removeChild(ui.hole);
@@ -295,7 +311,7 @@
         cleanup();
         markDone();
         if (root.AuroraAppApi && typeof root.AuroraAppApi.toast === 'function') {
-            root.AuroraAppApi.toast('引导已结束，可点右下角「新手引导」再看一遍');
+            root.AuroraAppApi.toast('引导已结束，可在「设置 → 新手引导」重新播放');
         }
     }
 
@@ -308,19 +324,9 @@
         render();
     }
 
-    function addReplayButton() {
-        if (document.getElementById('auroraTourReplay')) return;
-        var btn = document.createElement('button');
-        btn.type = 'button';
-        btn.id = 'auroraTourReplay';
-        btn.className = 'aurora-tour-replay';
-        btn.textContent = '新手引导';
-        btn.addEventListener('click', function () { start(true); });
-        document.body.appendChild(btn);
-    }
-
     function boot() {
-        addReplayButton();
+        /* 不再常驻右下角「新手引导」按钮：完成后不残留任何引导标识，重播入口在设置页 */
+        removeReplayButton();
         if (!readDone()) {
             /* 装完首次打开就直接进入引导，只留一点时间让首屏渲染完 */
             setTimeout(function () { start(true); }, 320);

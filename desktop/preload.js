@@ -47,8 +47,15 @@ contextBridge.exposeInMainWorld('ZhuangDesktop', {
     /* 内置 Flow 侧展面板 */
     getFlowState: () => ipcRenderer.invoke('flow:get-state'),
     toggleFlowDrawer: (open) => ipcRenderer.invoke('flow:toggle-drawer', open),
+    setFlowSide: (side) => ipcRenderer.invoke('flow:set-side', side),
     saveFlowConfig: (patch) => ipcRenderer.invoke('flow:save-config', patch),
     onFlowState: (fn) => onChannel('flow:state', fn),
+
+    /* 可吸附弹窗面板（图层包 / 自动修图 / 人像精修） */
+    getPanelStates: () => ipcRenderer.invoke('panel:states'),
+    togglePanel: (name, open) => ipcRenderer.invoke('panel:toggle', name, open),
+    setPanelSide: (name, side) => ipcRenderer.invoke('panel:set-side', name, side),
+    onPanelState: (fn) => onChannel('panel:state', fn),
 
     /* 内置快捷圆环 */
     getRingStatus: () => ipcRenderer.invoke('ring:get-status'),

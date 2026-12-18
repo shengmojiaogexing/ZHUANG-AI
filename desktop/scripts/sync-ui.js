@@ -40,7 +40,9 @@ function replaceRequired(text, target, replacement, label) {
     return text.replace(target, replacement);
 }
 
-// 1. 清理并同步静态资源与共享业务逻辑（避免已删除的旧文件残留）
+// 1. 桌面端 renderer 现已独立维护（含快速页、新手引导、桌面专属面板与桥接逻辑），
+//    不再从 UXP 插件目录覆盖同步，避免把桌面端 UI 回退成 UXP 版本；这里仅保留图标生成。
+if (false) {
 fs.mkdirSync(rendererRoot, { recursive: true });
 copyDirClean(path.join(pluginRoot, 'assets'), path.join(rendererRoot, 'assets'));
 copyDirClean(path.join(pluginRoot, 'js'), path.join(rendererRoot, 'js'), SKIP_JS_FILES);
@@ -108,7 +110,36 @@ html = replaceRequired(
     'js/app.js'
 );
 
+// 注入桌面端新增入口（图层包 / 自动修图 / 人像精修），保持与现有侧栏同一套控件样式
+if (!html.includes('id="btnRailLayerPack"')) {
+    const flowBlockRe = /(<div class="wx-nav-item wx-nav-flow" id="btnRailFlowToggle"[\s\S]*?<\/div>)(\s*<\/div>)/;
+    const extraEntries = `$1
+                    <div class="wx-nav-item" id="btnRailLayerPack" role="button" tabindex="0" title="图层包 → PS 分层文档 → 导出 PSD">
+                        <span class="wx-nav-ico" data-icon="layers"></span>
+                        <span class="wx-nav-txt">图层包</span>
+                    </div>
+                    <div class="wx-nav-item" id="btnRailAutofix" role="button" tabindex="0" title="自动修图（部位定框 / 比例吸附 / 候选 / 盖印链）">
+                        <span class="wx-nav-ico" data-icon="sparkle"></span>
+                        <span class="wx-nav-txt">自动修图</span>
+                    </div>
+                    <div class="wx-nav-item" id="btnRailNodeGraph" role="button" tabindex="0" title="节点图执行（导入中控台节点图 JSON → 对当前 PS 图执行 → 分层留在 PS）">
+                        <span class="wx-nav-ico" data-icon="workflow"></span>
+                        <span class="wx-nav-txt">节点图</span>
+                    </div>
+                    <div class="wx-nav-item" id="btnRailPortrait" role="button" tabindex="0" title="人像精修（本地模型：磨皮 / 祛瑕疵 / 中性灰）">
+                        <span class="wx-nav-ico" data-icon="person"></span>
+                        <span class="wx-nav-txt">人像精修</span>
+                    </div>$2`;
+    if (flowBlockRe.test(html)) {
+        html = html.replace(flowBlockRe, extraEntries);
+    } else {
+        console.warn('[sync-ui] 未找到 Flow 侧栏入口，跳过新增入口注入');
+    }
+}
+
 fs.writeFileSync(path.join(rendererRoot, 'index.html'), html, 'utf8');
+}
+console.log('[sync-ui] 保留桌面端独立 renderer（快速页/新手引导/桌面面板），跳过 UXP 覆盖同步');
 
 // 3. 使用纯 Node.js 生成 512x512 微信绿圆角 A 图标 PNG (Windows/macOS 通用)
 function crc32(buf) {

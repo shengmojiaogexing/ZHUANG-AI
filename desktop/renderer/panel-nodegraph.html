@@ -1,0 +1,985 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Aurora Studio · 节点图编辑器</title>
+<link rel="stylesheet" href="wechat-v5.css">
+<link rel="stylesheet" href="panel-shell.css">
+<script src="panel-embed.js"></script>
+<style>
+    .ng-toolbar { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; padding: 9px 12px 0; }
+    .ng-toolbar .ap-input { height: 32px; width: 190px; }
+    .ng-work { flex: 1; min-height: 0; display: grid; grid-template-columns: 150px minmax(0, 1fr) 274px; gap: 10px; padding: 9px 12px 0; }
+    .ng-side { background: var(--wx-surface); border: 1px solid var(--wx-line); border-radius: 12px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+    .ng-side-title { padding: 9px 11px; font-size: 12px; font-weight: 600; color: var(--wx-text); border-bottom: 1px solid var(--wx-line-soft); background: var(--wx-surface-2); flex-shrink: 0; }
+    .ng-palette-list { padding: 7px; display: flex; flex-direction: column; gap: 5px; overflow-y: auto; flex: 1; }
+    .ng-pal-item { display: flex; align-items: center; gap: 7px; padding: 6px 7px; border-radius: 8px; border: 1px solid var(--wx-line-soft); background: var(--wx-surface); cursor: pointer; text-align: left; font-family: inherit; color: var(--wx-text); }
+    .ng-pal-item:hover { background: var(--wx-green-soft); border-color: var(--wx-green-border); }
+    .ng-pal-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+    .ng-pal-name { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ng-pal-desc { font-size: 10.5px; color: var(--wx-muted); padding: 5px 8px 8px; line-height: 1.5; }
+    .ng-canvas-wrap { position: relative; overflow: auto; border: 1px solid var(--wx-line); border-radius: 12px; background-color: var(--wx-surface-2); background-image: radial-gradient(var(--wx-line) 1px, transparent 1px); background-size: 18px 18px; min-height: 0; }
+    .ng-canvas { position: relative; width: 1800px; height: 1100px; }
+    .ng-edges { position: absolute; left: 0; top: 0; width: 1800px; height: 1100px; pointer-events: none; overflow: visible; }
+    .ng-edge { fill: none; stroke: var(--wx-text-2); stroke-width: 2; opacity: .75; }
+    .ng-edge.is-selected { stroke: var(--wx-green); stroke-width: 2.6; opacity: 1; }
+    .ng-edge-hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
+    .ng-edge-temp { fill: none; stroke: var(--wx-green); stroke-width: 2; stroke-dasharray: 5 4; pointer-events: none; }
+    .ng-node { position: absolute; width: 178px; background: var(--wx-surface); border: 1.5px solid var(--wx-line); border-radius: 11px; box-shadow: 0 3px 12px rgba(0,0,0,.08); user-select: none; }
+    .ng-node.is-selected { border-color: var(--wx-green); box-shadow: 0 0 0 2px rgba(7,193,96,.16), 0 4px 14px rgba(0,0,0,.1); }
+    .ng-node.status-running { border-color: var(--wx-green); }
+    .ng-node.status-done { border-color: var(--ap-ok); }
+    .ng-node.status-failed { border-color: var(--wx-danger); }
+    .ng-node-head { display: flex; align-items: center; gap: 6px; padding: 7px 8px 5px; cursor: move; border-radius: 10px 10px 0 0; }
+    .ng-node-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+    .ng-node-title { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; color: var(--wx-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ng-node-type { font-size: 10px; color: var(--wx-muted); flex-shrink: 0; }
+    .ng-node-sum { padding: 0 9px 6px; font-size: 10.5px; color: var(--wx-muted); line-height: 1.45; max-height: 30px; overflow: hidden; word-break: break-all; }
+    .ng-node-ports { display: flex; justify-content: space-between; gap: 4px; padding: 3px 0 6px; border-top: 1px solid var(--wx-line-soft); }
+    .ng-port-col { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+    .ng-port-col.out { align-items: flex-end; }
+    .ng-port { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--wx-text-2); padding: 1px 5px; cursor: pointer; max-width: 100%; }
+    .ng-port-col.out .ng-port { flex-direction: row-reverse; }
+    .ng-port-dot { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--wx-surface); background: var(--wx-line); box-shadow: 0 0 0 1px var(--wx-line); flex-shrink: 0; }
+    .ng-port[data-type="image"] .ng-port-dot { background: #07c160; }
+    .ng-port[data-type="boxes"] .ng-port-dot { background: #5b8ff9; }
+    .ng-port[data-type="crop"] .ng-port-dot { background: #61ddaa; }
+    .ng-port[data-type="candidates"] .ng-port-dot { background: #f6bd16; }
+    .ng-port[data-type="mask"] .ng-port-dot { background: #7262fd; }
+    .ng-port[data-type="canvas"] .ng-port-dot { background: #78d3f8; }
+    .ng-port[data-type="graded"] .ng-port-dot { background: #ff9d4d; }
+    .ng-port.is-pending .ng-port-dot { box-shadow: 0 0 0 3px rgba(7,193,96,.3); }
+    .ng-port.is-target .ng-port-dot { box-shadow: 0 0 0 3px rgba(7,193,96,.45); }
+    .ng-port-lbl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ng-node-state { position: absolute; right: 6px; top: -9px; font-size: 10px; padding: 1px 6px; border-radius: 6px; background: var(--wx-surface-2); border: 1px solid var(--wx-line); color: var(--wx-text-2); }
+    .ng-node-state.done { background: var(--wx-green-soft); border-color: var(--wx-green-border); color: var(--wx-green); }
+    .ng-node-state.failed { background: var(--wx-danger-soft); border-color: #f1c9c9; color: var(--wx-danger); }
+    .ng-inspector { padding: 8px 9px 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+    .ng-field { display: flex; flex-direction: column; gap: 3px; }
+    .ng-field label { font-size: 11px; color: var(--wx-muted); }
+    .ng-field .ap-input, .ng-field .ap-select, .ng-field .ap-textarea { padding: 6px 8px; }
+    .ng-field .ap-textarea { min-height: 66px; }
+    .ng-run-box { padding: 8px 9px 10px; display: flex; flex-direction: column; gap: 7px; }
+    .ng-result { display: none; flex-direction: column; gap: 5px; border: 1px solid var(--wx-green-border); background: var(--wx-green-soft); border-radius: 9px; padding: 8px; }
+    .ng-result.is-show { display: flex; }
+    .ng-result-path { font-size: 11px; color: var(--wx-text-2); word-break: break-all; line-height: 1.5; }
+    .ng-issues { display: none; font-size: 11.5px; line-height: 1.5; color: var(--ap-warn); background: var(--ap-warn-bg); border: 1px solid var(--ap-warn-border); border-radius: 8px; padding: 6px 8px; max-height: 84px; overflow-y: auto; }
+    .ng-issues.is-show { display: block; }
+    .ng-logbar { display: flex; align-items: center; justify-content: space-between; padding: 8px 14px 4px; }
+    .ng-logbar span { font-size: 11.5px; color: var(--wx-muted); }
+    .ng-log { margin: 0 12px 10px; min-height: 66px; max-height: 104px; flex-shrink: 0; }
+    @media (max-width: 900px) {
+        .ng-work { grid-template-columns: 120px minmax(0, 1fr) 230px; }
+    }
+</style>
+</head>
+<body class="theme-gray">
+<div class="ap-panel">
+    <div class="ap-head">
+        <div class="ap-title">节点图 · 内置编辑器 <small>可自由拖动 / 缩放</small></div>
+        <div class="ap-head-btns">
+            <button class="ap-hbtn" id="btnSideLeft" title="吸附到 Photoshop 左侧">左</button>
+            <button class="ap-hbtn" id="btnSideRight" title="吸附到 Photoshop 右侧">右</button>
+            <button class="ap-hbtn ap-close" id="btnClose" title="关闭">✕</button>
+        </div>
+    </div>
+    <div class="ng-toolbar">
+        <input class="ap-input" id="graphName" placeholder="节点图名称">
+        <button class="ap-btn sm" id="btnNew">新建</button>
+        <button class="ap-btn sm" id="btnTplPortrait">人像精修模板</button>
+        <button class="ap-btn sm" id="btnTplRetouch">局部生成模板</button>
+        <button class="ap-btn sm" id="btnImport">导入 JSON</button>
+        <button class="ap-btn sm" id="btnExport">导出 JSON</button>
+        <span class="ap-badge" id="statBadge">0 节点 · 0 连线</span>
+        <span class="ap-badge" id="validBadge">待编辑</span>
+    </div>
+    <div class="ng-work">
+        <aside class="ng-side">
+            <div class="ng-side-title">节点库</div>
+            <div class="ng-palette-list" id="palette"></div>
+            <div class="ng-pal-desc">点击添加节点；拖节点标题移动；先点输出端口，再点输入端口完成连线；Delete 删除选中项。</div>
+        </aside>
+        <div class="ng-canvas-wrap" id="canvasWrap">
+            <div class="ng-canvas" id="canvas">
+                <svg class="ng-edges" id="edgesSvg" xmlns="http://www.w3.org/2000/svg"></svg>
+                <div id="nodesLayer"></div>
+            </div>
+        </div>
+        <aside class="ng-side">
+            <div class="ng-side-title">属性 / 执行</div>
+            <div class="ng-inspector" id="inspector"></div>
+            <div class="ng-side-title" style="border-top:1px solid var(--wx-line-soft);">执行设置</div>
+            <div class="ng-run-box">
+                <div class="ap-row">
+                    <div class="ap-path" id="outDir" title="输出目录">默认（文档/Aurora-NodeGraph）</div>
+                    <button class="ap-btn sm" id="btnPickOut">选目录</button>
+                </div>
+                <div class="ap-row wrap">
+                    <label class="ap-check"><input type="checkbox" id="optMock"> 离线 mock</label>
+                    <label class="ap-check"><input type="checkbox" id="optSkipColor"> 跳过调色</label>
+                </div>
+                <div class="ng-issues" id="issueBox"></div>
+                <div class="ap-row">
+                    <button class="ap-btn primary grow" id="btnRun">在当前 PS 文档执行</button>
+                    <button class="ap-btn danger" id="btnStop" disabled>停止</button>
+                </div>
+                <div class="ap-progress"><i id="progBar"></i></div>
+                <div class="ap-toast" id="toast">先在 Photoshop 打开图片，编辑或导入节点图后执行</div>
+                <div class="ng-result" id="resultCard">
+                    <div class="ng-result-path" id="resultInfo"></div>
+                    <div class="ap-row wrap">
+                        <button class="ap-btn sm" id="btnReveal">输出目录</button>
+                        <button class="ap-btn sm" id="btnOpenJpg">打开成片</button>
+                        <button class="ap-btn sm" id="btnOpenPsd">打开 PSD</button>
+                    </div>
+                </div>
+            </div>
+        </aside>
+    </div>
+    <div class="ng-logbar">
+        <span>运行日志</span>
+        <button class="ap-btn sm ghost" id="btnClearLog">清空日志</button>
+    </div>
+    <div class="ap-log ng-log" id="log"></div>
+</div>
+<script src="panel-common.js"></script>
+<script>
+(function () {
+    var api = window.AuroraPanelAPI;
+    var $ = function (id) { return document.getElementById(id); };
+
+    var PART_OPTIONS = [
+        ['full', '全图'], ['face', '脸部'], ['hair', '头发'], ['upper', '上半身'], ['chest', '胸部'], ['lower', '下半身'],
+        ['top', '竖构图-上'], ['bottom', '竖构图-下'], ['left', '横构图-左'], ['center', '横构图-中'], ['right', '横构图-右'], ['bg', '背景']
+    ];
+    var NODE_DEFS = {
+        input: {
+            label: '输入', desc: '读取 PS 当前文档作为底图', color: '#07c160',
+            inputs: [], outputs: [{ id: 'image', label: '图像', type: 'image' }],
+            defaults: { source: 'upload', note: '' }
+        },
+        detect: {
+            label: '识图定框', desc: '调用识图渠道输出部位框', color: '#5b8ff9',
+            inputs: [{ id: 'image', label: '图像', type: 'image', required: true }],
+            outputs: [{ id: 'boxes', label: '定框', type: 'boxes' }],
+            defaults: { parts: [], use_mock: null, det_model: '', retries: 1 }
+        },
+        crop: {
+            label: '裁剪吸附', desc: '按部位 / 外扩 / 比例计算裁剪框', color: '#61ddaa',
+            inputs: [{ id: 'boxes', label: '定框', type: 'boxes', required: true }],
+            outputs: [{ id: 'crop', label: '裁剪框', type: 'crop' }],
+            defaults: { part: 'bg', pad: 30, ratio: '跟原图', tier: '2K', bbox: null }
+        },
+        generate: {
+            label: '生成候选', desc: '裁图并调用插件生图渠道生成候选', color: '#f6bd16',
+            inputs: [{ id: 'image', label: '图像', type: 'image', required: true }, { id: 'crop', label: '裁剪框', type: 'crop', required: true }],
+            outputs: [{ id: 'candidates', label: '候选', type: 'candidates' }],
+            defaults: { part: 'bg', label: '', prompt: '', provider: '', model: '', ratio: '跟原图', pad: 30, tier: '2K', n: 1 }
+        },
+        mask: {
+            label: '蒙版', desc: '本地人像分割模型生成语义蒙版', color: '#7262fd',
+            inputs: [{ id: 'image', label: '图像', type: 'image', required: true }],
+            outputs: [{ id: 'mask', label: '蒙版', type: 'mask' }],
+            defaults: { mode: 'light', protect_person: true, dilate_px: 12 }
+        },
+        composite: {
+            label: '回贴合成', desc: '候选缩放 / 校色 / 羽化回贴并建层', color: '#78d3f8',
+            inputs: [{ id: 'candidates', label: '候选', type: 'candidates', required: true }, { id: 'mask', label: '蒙版', type: 'mask' }, { id: 'canvas', label: '画布', type: 'canvas' }],
+            outputs: [{ id: 'canvas', label: '画布', type: 'canvas' }],
+            defaults: { part: '', label: '', feather_px: 16, strength: 1, color_match: true, max_patch_area_ratio: 0.35, stamp: true }
+        },
+        grade: {
+            label: '调色', desc: '对成片执行 PS 调色', color: '#ff9d4d',
+            inputs: [{ id: 'canvas', label: '画布', type: 'canvas', required: true }],
+            outputs: [{ id: 'graded', label: '成片', type: 'graded' }],
+            defaults: { preset_code: '', order: 'retouch_then_color' }
+        },
+        portrait: {
+            label: '人像精修', desc: '本地 ONNX 人像模型精修（11 组参数）', color: '#e8684a',
+            inputs: [{ id: 'image', label: '图像', type: 'image' }, { id: 'canvas', label: '画布', type: 'canvas' }, { id: 'graded', label: '成片', type: 'graded' }],
+            outputs: [{ id: 'canvas', label: '画布', type: 'canvas' }],
+            defaults: { groups: {}, raw: {}, preset: '' }
+        },
+        output: {
+            label: '输出', desc: '导出成片 JPG / 分层 PSD 副本', color: '#9254de',
+            inputs: [{ id: 'graded', label: '成片', type: 'graded', required: true }],
+            outputs: [],
+            defaults: { graded_name: 'graded.jpg', write_layer_pack: true }
+        }
+    };
+    var PALETTE_ORDER = ['input', 'detect', 'crop', 'generate', 'mask', 'composite', 'grade', 'portrait', 'output'];
+
+    var graph = { version: 1, id: '', name: '未命名节点图', description: '', nodes: [], edges: [], settings: {} };
+    var selected = null;
+    var pendingConnect = null;
+    var nodeStates = {};
+    var running = false;
+    var outDir = '';
+    var lastResult = null;
+    var seq = 1;
+
+    function uid(prefix) { return prefix + Date.now().toString(36).slice(-4) + (seq++); }
+    function defOf(type) { return NODE_DEFS[type] || { label: type, desc: '未知类型', color: '#999', inputs: [], outputs: [], defaults: {} }; }
+    function clone(o) { try { return JSON.parse(JSON.stringify(o || {})); } catch (_) { return {}; } }
+    function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+    function log(msg, level) {
+        var line = document.createElement('div');
+        line.className = 'ap-log-line' + (level ? ' ' + level : '');
+        var t = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+        line.textContent = '[' + t + '] ' + msg;
+        $('log').appendChild(line);
+        $('log').scrollTop = $('log').scrollHeight;
+    }
+    function toast(msg, level) {
+        var el = $('toast');
+        el.className = 'ap-toast' + (level ? ' ' + level : '');
+        el.textContent = msg;
+    }
+    function findNode(id) { for (var i = 0; i < graph.nodes.length; i++) if (graph.nodes[i].id === id) return graph.nodes[i]; return null; }
+    function findEdge(id) { for (var i = 0; i < graph.edges.length; i++) if (graph.edges[i].id === id) return graph.edges[i]; return null; }
+
+    /* ---------------- 节点库 ---------------- */
+    function renderPalette() {
+        var box = $('palette');
+        box.innerHTML = '';
+        PALETTE_ORDER.forEach(function (type) {
+            var def = NODE_DEFS[type];
+            var btn = document.createElement('button');
+            btn.className = 'ng-pal-item';
+            btn.title = def.desc;
+            btn.innerHTML = '<span class="ng-pal-dot" style="background:' + def.color + '"></span><span class="ng-pal-name">' + esc(def.label) + '</span>';
+            btn.addEventListener('click', function () { addNode(type); });
+            box.appendChild(btn);
+        });
+    }
+
+    function addNode(type, x, y) {
+        var def = defOf(type);
+        var n = {
+            id: uid('n'),
+            type: type,
+            label: def.label,
+            x: typeof x === 'number' ? x : 60 + (graph.nodes.length % 3) * 205,
+            y: typeof y === 'number' ? y : 430 + Math.floor((graph.nodes.length % 6) / 3) * 140,
+            params: clone(def.defaults)
+        };
+        graph.nodes.push(n);
+        selected = { kind: 'node', id: n.id };
+        renderAll();
+        return n;
+    }
+
+    function summaryOf(n) {
+        var p = n.params || {};
+        var def = defOf(n.type);
+        var parts = [];
+        if (n.type === 'input') parts.push(p.note ? String(p.note).slice(0, 26) : 'PS 当前文档');
+        else if (n.type === 'detect') parts.push((Array.isArray(p.parts) && p.parts.length ? p.parts.join(',') : '全部部位') + ' · 重试 ' + (p.retries || 1));
+        else if (n.type === 'crop') parts.push((p.part || 'bg') + ' · 外扩 ' + (p.pad != null ? p.pad : 30) + '% · ' + (p.tier || '2K'));
+        else if (n.type === 'generate') parts.push((p.part || 'bg') + ' · ' + (p.tier || '2K') + ' · ' + (p.n || 1) + ' 张' + (p.prompt ? (' · ' + String(p.prompt).slice(0, 18)) : ' · 无提示词'));
+        else if (n.type === 'mask') parts.push('模式 ' + (p.mode || 'light') + ' · 羽化 ' + (p.dilate_px != null ? p.dilate_px : 12) + 'px');
+        else if (n.type === 'composite') parts.push((p.part || '自动部位') + ' · 羽化 ' + (p.feather_px != null ? p.feather_px : 16) + 'px · 强度 ' + (p.strength != null ? p.strength : 1));
+        else if (n.type === 'grade') parts.push((p.preset_code || '默认调色') + ' · ' + (p.order === 'color_then_retouch' ? '先调色' : '先修图'));
+        else if (n.type === 'portrait') {
+            var gs = p.groups && typeof p.groups === 'object' ? Object.keys(p.groups).filter(function (k) { return p.groups[k] && Object.keys(p.groups[k]).length; }) : [];
+            parts.push((p.preset ? '预设 ' + p.preset : '本地精修') + (gs.length ? ' · ' + gs.join('/') : ''));
+        } else if (n.type === 'output') parts.push((p.graded_name || 'graded.jpg') + (p.write_layer_pack !== false ? ' + PSD' : ''));
+        if (!parts.length && def.desc) parts.push(def.desc);
+        return parts.join('');
+    }
+
+    /* ---------------- 画布与节点 ---------------- */
+    function renderNodes() {
+        var layer = $('nodesLayer');
+        layer.innerHTML = '';
+        graph.nodes.forEach(function (n) {
+            var def = defOf(n.type);
+            var el = document.createElement('div');
+            el.className = 'ng-node' + (selected && selected.kind === 'node' && selected.id === n.id ? ' is-selected' : '');
+            var st = nodeStates[n.id];
+            if (st && st.status) el.classList.add('status-' + st.status);
+            el.style.left = Math.round(n.x) + 'px';
+            el.style.top = Math.round(n.y) + 'px';
+            el.setAttribute('data-id', n.id);
+            var html = '';
+            html += '<div class="ng-node-head"><span class="ng-node-dot" style="background:' + def.color + '"></span><span class="ng-node-title">' + esc(n.label || def.label) + '</span><span class="ng-node-type">' + esc(def.label) + '</span></div>';
+            html += '<div class="ng-node-sum">' + esc(summaryOf(n)) + '</div>';
+            html += '<div class="ng-node-ports">';
+            html += '<div class="ng-port-col in">';
+            (def.inputs || []).forEach(function (p) {
+                var cls = 'ng-port' + (pendingConnect && pendingConnect.type === p.type ? ' is-target' : '');
+                html += '<div class="' + cls + '" data-dir="in" data-node="' + esc(n.id) + '" data-port="' + esc(p.id) + '" data-type="' + esc(p.type) + '" title="' + esc(p.label + '（' + p.type + (p.required ? ' · 必需' : '') + '）') + '"><span class="ng-port-dot"></span><span class="ng-port-lbl">' + esc(p.label) + '</span></div>';
+            });
+            html += '</div><div class="ng-port-col out">';
+            (def.outputs || []).forEach(function (p) {
+                var cls = 'ng-port' + (pendingConnect && pendingConnect.node === n.id && pendingConnect.port === p.id ? ' is-pending' : '');
+                html += '<div class="' + cls + '" data-dir="out" data-node="' + esc(n.id) + '" data-port="' + esc(p.id) + '" data-type="' + esc(p.type) + '" title="' + esc(p.label + '（' + p.type + '）') + '"><span class="ng-port-dot"></span><span class="ng-port-lbl">' + esc(p.label) + '</span></div>';
+            });
+            html += '</div></div>';
+            if (st && st.status && st.status !== 'pending') {
+                var txt = st.status === 'done' ? '完成' : (st.status === 'running' ? '执行中' : (st.status === 'failed' ? '失败' : (st.status === 'stopped' ? '已停止' : st.status)));
+                html += '<span class="ng-node-state ' + esc(st.status) + '">' + esc(txt) + '</span>';
+            }
+            el.innerHTML = html;
+            el.addEventListener('pointerdown', function (e) {
+                if (e.target.closest('.ng-port')) return;
+                selected = { kind: 'node', id: n.id };
+                renderNodes(); renderEdges(); renderInspector();
+            });
+            var head = el.querySelector('.ng-node-head');
+            head.addEventListener('pointerdown', function (e) {
+                if (e.button !== 0) return;
+                e.stopPropagation();
+                selected = { kind: 'node', id: n.id };
+                renderInspector();
+                var startX = e.clientX, startY = e.clientY, ox = n.x, oy = n.y;
+                var moved = false;
+                try { head.setPointerCapture(e.pointerId); } catch (_) {}
+                function onMove(ev) {
+                    moved = true;
+                    n.x = Math.max(0, ox + (ev.clientX - startX));
+                    n.y = Math.max(0, oy + (ev.clientY - startY));
+                    el.style.left = Math.round(n.x) + 'px';
+                    el.style.top = Math.round(n.y) + 'px';
+                    renderEdges();
+                }
+                function onUp() {
+                    head.removeEventListener('pointermove', onMove);
+                    head.removeEventListener('pointerup', onUp);
+                    if (moved) renderNodes();
+                }
+                head.addEventListener('pointermove', onMove);
+                head.addEventListener('pointerup', onUp);
+            });
+            el.querySelectorAll('.ng-port').forEach(function (portEl) {
+                portEl.addEventListener('click', function (e) {
+                    e.stopPropagation();
+                    handlePortClick(n.id, portEl.getAttribute('data-dir'), portEl.getAttribute('data-port'), portEl.getAttribute('data-type'));
+                });
+            });
+            layer.appendChild(el);
+        });
+        renderEdges();
+    }
+
+    function portPoint(nodeId, dir, portId) {
+        var el = document.querySelector('.ng-port[data-node="' + nodeId + '"][data-dir="' + dir + '"][data-port="' + portId + '"] .ng-port-dot');
+        var canvas = $('canvas');
+        if (!el || !canvas) return null;
+        var r = el.getBoundingClientRect();
+        var c = canvas.getBoundingClientRect();
+        return { x: r.left - c.left + r.width / 2, y: r.top - c.top + r.height / 2 };
+    }
+
+    function renderEdges() {
+        var svg = $('edgesSvg');
+        var html = '<defs><marker id="ngArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="var(--wx-text-2)"></path></marker></defs>';
+        graph.edges.forEach(function (e) {
+            var a = portPoint(e.from, 'out', e.fromPort);
+            var b = portPoint(e.to, 'in', e.toPort);
+            if (!a || !b) return;
+            var dx = Math.max(46, Math.abs(b.x - a.x) * 0.5);
+            var d = 'M ' + a.x + ' ' + a.y + ' C ' + (a.x + dx) + ' ' + a.y + ', ' + (b.x - dx) + ' ' + b.y + ', ' + b.x + ' ' + b.y;
+            var selCls = selected && selected.kind === 'edge' && selected.id === e.id ? ' is-selected' : '';
+            html += '<path class="ng-edge-hit" data-edge="' + esc(e.id) + '" d="' + d + '"></path>';
+            html += '<path class="ng-edge' + selCls + '" d="' + d + '" marker-end="url(#ngArrow)"></path>';
+        });
+        if (pendingConnect) {
+            var p0 = portPoint(pendingConnect.node, 'out', pendingConnect.port);
+            var host = document.querySelector('.ng-port.is-pending');
+            if (p0 && host) {
+                var hr = host.getBoundingClientRect();
+                var c = $('canvas').getBoundingClientRect();
+                var ex = hr.right - c.left + 12, ey = hr.top - c.top + hr.height / 2;
+                html += '<path class="ng-edge-temp" d="M ' + p0.x + ' ' + p0.y + ' C ' + (p0.x + 40) + ' ' + p0.y + ', ' + (ex - 40) + ' ' + ey + ', ' + ex + ' ' + ey + '"></path>';
+            }
+        }
+        svg.innerHTML = html;
+        svg.querySelectorAll('.ng-edge-hit').forEach(function (hit) {
+            hit.addEventListener('click', function (e) {
+                e.stopPropagation();
+                selected = { kind: 'edge', id: hit.getAttribute('data-edge') };
+                pendingConnect = null;
+                renderAll();
+            });
+        });
+    }
+
+    function wouldCycle(fromId, toId) {
+        var adj = {};
+        graph.edges.forEach(function (e) { (adj[e.from] = adj[e.from] || []).push(e.to); });
+        (adj[fromId] = adj[fromId] || []).push(toId);
+        var seen = {};
+        var stack = [toId];
+        while (stack.length) {
+            var cur = stack.pop();
+            if (cur === fromId) return true;
+            if (seen[cur]) continue;
+            seen[cur] = true;
+            (adj[cur] || []).forEach(function (x) { stack.push(x); });
+        }
+        return false;
+    }
+
+    function handlePortClick(nodeId, dir, portId, type) {
+        if (dir === 'out') {
+            if (pendingConnect && pendingConnect.node === nodeId && pendingConnect.port === portId) {
+                pendingConnect = null;
+                toast('已取消连线');
+            } else {
+                pendingConnect = { node: nodeId, port: portId, type: type };
+                toast('已选择输出端口（' + type + '），请点击匹配的输入端口');
+            }
+            renderNodes();
+            return;
+        }
+        if (!pendingConnect) {
+            toast('请先点击一个输出端口，再点击输入端口', 'err');
+            return;
+        }
+        if (pendingConnect.node === nodeId) {
+            toast('不能连接到自身', 'err');
+            return;
+        }
+        if (pendingConnect.type !== type) {
+            toast('端口类型不匹配：' + pendingConnect.type + ' → ' + type, 'err');
+            return;
+        }
+        var dup = graph.edges.some(function (e) { return e.from === pendingConnect.node && e.fromPort === pendingConnect.port && e.to === nodeId && e.toPort === portId; });
+        if (dup) {
+            toast('这条连线已存在', 'err');
+            pendingConnect = null; renderNodes(); return;
+        }
+        if (wouldCycle(pendingConnect.node, nodeId)) {
+            toast('禁止成环：该连线会形成循环', 'err');
+            return;
+        }
+        var edge = { id: uid('e'), from: pendingConnect.node, fromPort: pendingConnect.port, to: nodeId, toPort: portId };
+        graph.edges.push(edge);
+        pendingConnect = null;
+        selected = { kind: 'edge', id: edge.id };
+        log('已连线：' + edge.from + '.' + edge.fromPort + ' → ' + edge.to + '.' + edge.toPort, 'ok');
+        renderAll();
+    }
+
+    function deleteSelected() {
+        if (!selected) return;
+        if (selected.kind === 'node') {
+            graph.nodes = graph.nodes.filter(function (n) { return n.id !== selected.id; });
+            graph.edges = graph.edges.filter(function (e) { return e.from !== selected.id && e.to !== selected.id; });
+        } else if (selected.kind === 'edge') {
+            graph.edges = graph.edges.filter(function (e) { return e.id !== selected.id; });
+        }
+        selected = null;
+        pendingConnect = null;
+        renderAll();
+    }
+
+    /* ---------------- 校验 ---------------- */
+    function validateGraph() {
+        var issues = [];
+        if (!graph.nodes.length) issues.push('节点图为空，请从左侧节点库添加节点');
+        var hasIn = graph.nodes.some(function (n) { return n.type === 'input'; });
+        var hasOut = graph.nodes.some(function (n) { return n.type === 'output'; });
+        if (graph.nodes.length && !hasIn) issues.push('缺少「输入」节点');
+        if (graph.nodes.length && !hasOut) issues.push('缺少「输出」节点');
+        graph.nodes.forEach(function (n) {
+            var def = defOf(n.type);
+            (def.inputs || []).forEach(function (p) {
+                if (!p.required) return;
+                var has = graph.edges.some(function (e) { return e.to === n.id && e.toPort === p.id; });
+                if (!has) issues.push('节点「' + (n.label || def.label) + '」缺少必需输入：' + p.label);
+            });
+        });
+        if (graph.edges.some(function (e) { return wouldCycleWithout(e.id, e.from, e.to); })) issues.push('节点图存在循环连线');
+        return { ok: issues.length === 0, issues: issues };
+    }
+    function wouldCycleWithout(skipEdgeId, fromId, toId) {
+        var adj = {};
+        graph.edges.forEach(function (e) { if (e.id !== skipEdgeId) (adj[e.from] = adj[e.from] || []).push(e.to); });
+        (adj[fromId] = adj[fromId] || []).push(toId);
+        var seen = {}, stack = [toId];
+        while (stack.length) {
+            var cur = stack.pop();
+            if (cur === fromId) return true;
+            if (seen[cur]) continue;
+            seen[cur] = true;
+            (adj[cur] || []).forEach(function (x) { stack.push(x); });
+        }
+        return false;
+    }
+
+    function updateHeader() {
+        $('statBadge').textContent = graph.nodes.length + ' 节点 · ' + graph.edges.length + ' 连线';
+        var v = validateGraph();
+        $('validBadge').textContent = v.ok ? '可执行' : '待完善';
+        $('validBadge').className = 'ap-badge ' + (v.ok ? 'ok' : 'warn');
+        var box = $('issueBox');
+        if (v.ok) { box.className = 'ng-issues'; box.textContent = ''; }
+        else { box.className = 'ng-issues is-show'; box.textContent = v.issues.slice(0, 8).join('\n'); }
+        $('btnRun').disabled = running || !v.ok;
+        $('graphName').value = graph.name || '';
+    }
+
+    /* ---------------- 属性面板 ---------------- */
+    function fieldEl(label, control) {
+        var wrap = document.createElement('div');
+        wrap.className = 'ng-field';
+        var lab = document.createElement('label');
+        lab.textContent = label;
+        wrap.appendChild(lab);
+        wrap.appendChild(control);
+        return wrap;
+    }
+    function inputEl(value, onInput, placeholder) {
+        var inp = document.createElement('input');
+        inp.className = 'ap-input';
+        inp.value = value == null ? '' : value;
+        if (placeholder) inp.placeholder = placeholder;
+        inp.addEventListener('input', function () { onInput(inp.value); });
+        return inp;
+    }
+    function textareaEl(value, onInput, placeholder) {
+        var ta = document.createElement('textarea');
+        ta.className = 'ap-textarea';
+        ta.value = value == null ? '' : value;
+        if (placeholder) ta.placeholder = placeholder;
+        ta.addEventListener('input', function () { onInput(ta.value); });
+        return ta;
+    }
+    function selectEl(options, value, onChange) {
+        var sel = document.createElement('select');
+        sel.className = 'ap-select';
+        options.forEach(function (o) {
+            var opt = document.createElement('option');
+            opt.value = o[0];
+            opt.textContent = o[1];
+            if (String(o[0]) === String(value)) opt.selected = true;
+            sel.appendChild(opt);
+        });
+        sel.addEventListener('change', function () { onChange(sel.value); });
+        return sel;
+    }
+    function checkEl(label, checked, onChange) {
+        var lab = document.createElement('label');
+        lab.className = 'ap-check';
+        var cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = !!checked;
+        cb.addEventListener('change', function () { onChange(cb.checked); });
+        lab.appendChild(cb);
+        lab.appendChild(document.createTextNode(' ' + label));
+        return lab;
+    }
+    function numEl(value, onInput, min, max) {
+        var inp = document.createElement('input');
+        inp.className = 'ap-input';
+        inp.type = 'number';
+        if (min != null) inp.min = min;
+        if (max != null) inp.max = max;
+        inp.value = value == null ? '' : value;
+        inp.addEventListener('input', function () { onInput(inp.value); });
+        return inp;
+    }
+    function updateNodeCard(n) {
+        var el = document.querySelector('.ng-node[data-id="' + n.id + '"]');
+        if (!el) return;
+        var title = el.querySelector('.ng-node-title');
+        if (title) title.textContent = n.label || defOf(n.type).label;
+        var sum = el.querySelector('.ng-node-sum');
+        if (sum) sum.textContent = summaryOf(n);
+    }
+
+    function renderInspector() {
+        var host = $('inspector');
+        host.innerHTML = '';
+        if (!selected) {
+            var info = document.createElement('div');
+            info.className = 'ap-hint';
+            info.textContent = '未选中节点。点击节点编辑参数，点击连线可删除；点击左侧节点库添加新节点。';
+            host.appendChild(info);
+            host.appendChild(fieldEl('节点图描述', textareaEl(graph.description, function (v) { graph.description = v; }, '可选：说明这张节点图的用途')));
+            var stats = document.createElement('div');
+            stats.className = 'ap-hint';
+            stats.textContent = '当前：' + graph.nodes.length + ' 个节点 / ' + graph.edges.length + ' 条连线。支持 input → detect/crop/generate/mask/composite/grade/portrait/output 的任意合法组合。';
+            host.appendChild(stats);
+            return;
+        }
+        if (selected.kind === 'edge') {
+            var e = findEdge(selected.id);
+            if (!e) { selected = null; renderInspector(); return; }
+            var t = document.createElement('div');
+            t.className = 'ap-hint';
+            t.textContent = '连线：' + e.from + '.' + e.fromPort + ' → ' + e.to + '.' + e.toPort;
+            host.appendChild(t);
+            var delBtn = document.createElement('button');
+            delBtn.className = 'ap-btn sm danger';
+            delBtn.textContent = '删除这条连线';
+            delBtn.addEventListener('click', function () { deleteSelected(); });
+            host.appendChild(delBtn);
+            return;
+        }
+        var n = findNode(selected.id);
+        if (!n) { selected = null; renderInspector(); return; }
+        var def = defOf(n.type);
+        var head = document.createElement('div');
+        head.className = 'ap-row';
+        head.innerHTML = '<span class="ng-pal-dot" style="background:' + def.color + '"></span><b style="font-size:12px;">' + esc(def.label) + '</b><span class="ap-badge">' + esc(n.id) + '</span>';
+        host.appendChild(head);
+        host.appendChild(fieldEl('节点名称', inputEl(n.label, function (v) { n.label = v; updateNodeCard(n); updateHeader(); })));
+        var p = n.params = n.params || clone(def.defaults);
+
+        if (n.type === 'input') {
+            host.appendChild(fieldEl('备注', inputEl(p.note || '', function (v) { p.note = v; updateNodeCard(n); }, '例如：当前 PS 文档 / 指定图片')));
+        } else if (n.type === 'detect') {
+            host.appendChild(fieldEl('识别部位（逗号分隔，留空=全部）', inputEl(Array.isArray(p.parts) ? p.parts.join(',') : '', function (v) {
+                p.parts = String(v || '').split(/[,，\s]+/).map(function (s) { return s.trim(); }).filter(Boolean);
+                updateNodeCard(n);
+            }, 'face,hair,upper,chest,lower')));
+            host.appendChild(fieldEl('重试次数', numEl(p.retries != null ? p.retries : 1, function (v) { p.retries = Math.max(1, Math.min(5, Number(v) || 1)); updateNodeCard(n); }, 1, 5)));
+        } else if (n.type === 'crop') {
+            host.appendChild(fieldEl('部位', selectEl(PART_OPTIONS, p.part || 'bg', function (v) { p.part = v; updateNodeCard(n); })));
+            host.appendChild(fieldEl('外扩 %', numEl(p.pad != null ? p.pad : 30, function (v) { p.pad = Number(v) || 0; updateNodeCard(n); }, 0, 200)));
+            host.appendChild(fieldEl('分辨率档位', selectEl([['1K', '1K'], ['2K', '2K'], ['4K', '4K']], p.tier || '2K', function (v) { p.tier = v; updateNodeCard(n); })));
+            host.appendChild(fieldEl('比例', inputEl(p.ratio || '跟原图', function (v) { p.ratio = v; updateNodeCard(n); }, '跟原图 / 1:1 / 3:4 …')));
+        } else if (n.type === 'generate') {
+            host.appendChild(fieldEl('部位', selectEl(PART_OPTIONS, p.part || 'bg', function (v) { p.part = v; updateNodeCard(n); })));
+            host.appendChild(fieldEl('候选张数', numEl(p.n != null ? p.n : 1, function (v) { p.n = Math.max(1, Math.min(3, Number(v) || 1)); updateNodeCard(n); }, 1, 3)));
+            host.appendChild(fieldEl('分辨率档位', selectEl([['1K', '1K'], ['2K', '2K'], ['4K', '4K']], p.tier || '2K', function (v) { p.tier = v; updateNodeCard(n); })));
+            host.appendChild(fieldEl('外扩 %', numEl(p.pad != null ? p.pad : 30, function (v) { p.pad = Number(v) || 0; updateNodeCard(n); }, 0, 200)));
+            host.appendChild(fieldEl('修图提示词', textareaEl(p.prompt || '', function (v) { p.prompt = v; updateNodeCard(n); }, '描述要生成 / 修改的内容，未提及区域保持原样…')));
+            host.appendChild(fieldEl('渠道（可留空跟随插件）', inputEl(p.provider || '', function (v) { p.provider = v; updateNodeCard(n); }, 'google / grs / newapi / momo …')));
+            host.appendChild(fieldEl('模型（可留空）', inputEl(p.model || '', function (v) { p.model = v; updateNodeCard(n); })));
+        } else if (n.type === 'mask') {
+            host.appendChild(fieldEl('蒙版模式', selectEl([['light', 'light（轻量）'], ['full', 'full（精细）'], ['off', 'off（关闭）']], p.mode || 'light', function (v) { p.mode = v; updateNodeCard(n); })));
+            host.appendChild(fieldEl('边缘羽化 px', numEl(p.dilate_px != null ? p.dilate_px : 12, function (v) { p.dilate_px = Number(v) || 0; updateNodeCard(n); }, 0, 100)));
+            host.appendChild(checkEl('保护人物主体', p.protect_person !== false, function (v) { p.protect_person = v; updateNodeCard(n); }));
+        } else if (n.type === 'composite') {
+            host.appendChild(fieldEl('部位（可留空）', selectEl([['', '自动 / 不指定']].concat(PART_OPTIONS), p.part || '', function (v) { p.part = v; updateNodeCard(n); })));
+            host.appendChild(fieldEl('羽化 px', numEl(p.feather_px != null ? p.feather_px : 16, function (v) { p.feather_px = Number(v) || 0; updateNodeCard(n); }, 0, 200)));
+            host.appendChild(fieldEl('回贴强度（0-1）', numEl(p.strength != null ? p.strength : 1, function (v) { p.strength = Math.max(0, Math.min(1, Number(v))); updateNodeCard(n); }, 0, 1)));
+            host.appendChild(checkEl('自动融合校色', p.color_match !== false, function (v) { p.color_match = v; updateNodeCard(n); }));
+            host.appendChild(checkEl('盖印 / 建层', p.stamp !== false, function (v) { p.stamp = v; updateNodeCard(n); }));
+        } else if (n.type === 'grade') {
+            host.appendChild(fieldEl('调色预设编码（可留空）', inputEl(p.preset_code || '', function (v) { p.preset_code = v; updateNodeCard(n); }, '留空使用默认本地调色')));
+            host.appendChild(fieldEl('执行顺序', selectEl([['retouch_then_color', '先修图后调色'], ['color_then_retouch', '先调色后修图']], p.order || 'retouch_then_color', function (v) { p.order = v; updateNodeCard(n); })));
+        } else if (n.type === 'portrait') {
+            host.appendChild(fieldEl('精修预设（可留空）', inputEl(p.preset || '', function (v) { p.preset = v; updateNodeCard(n); }, '例如：daily / pro / makeup')));
+            host.appendChild(fieldEl('高级参数 JSON（groups / raw）', textareaEl(JSON.stringify({ groups: p.groups || {}, raw: p.raw || {} }, null, 2), function (v) {
+                try {
+                    var parsed = JSON.parse(v || '{}');
+                    if (parsed && typeof parsed === 'object') {
+                        p.groups = parsed.groups && typeof parsed.groups === 'object' ? parsed.groups : (parsed.ng || parsed.face || parsed.skin ? parsed : {});
+                        p.raw = parsed.raw && typeof parsed.raw === 'object' ? parsed.raw : {};
+                        updateNodeCard(n);
+                    }
+                } catch (_) {}
+            }, '{ "groups": { "ng": { "amt": 100 } }, "raw": {} }')));
+        } else if (n.type === 'output') {
+            host.appendChild(fieldEl('成片文件名', inputEl(p.graded_name || 'graded.jpg', function (v) { p.graded_name = v; updateNodeCard(n); }, 'graded.jpg')));
+            host.appendChild(checkEl('同时写出分层 PSD 与图层包', p.write_layer_pack !== false, function (v) { p.write_layer_pack = v; updateNodeCard(n); }));
+        }
+
+        var row = document.createElement('div');
+        row.className = 'ap-row';
+        var dup = document.createElement('button');
+        dup.className = 'ap-btn sm';
+        dup.textContent = '复制节点';
+        dup.addEventListener('click', function () {
+            var copy = clone(n);
+            copy.id = uid('n');
+            copy.x = n.x + 28; copy.y = n.y + 28;
+            copy.label = (n.label || def.label) + ' 副本';
+            graph.nodes.push(copy);
+            selected = { kind: 'node', id: copy.id };
+            renderAll();
+        });
+        var del = document.createElement('button');
+        del.className = 'ap-btn sm danger';
+        del.textContent = '删除节点';
+        del.addEventListener('click', deleteSelected);
+        row.appendChild(dup); row.appendChild(del);
+        host.appendChild(row);
+        var desc = document.createElement('div');
+        desc.className = 'ap-hint';
+        desc.textContent = def.desc + ' · 输入端口：' + ((def.inputs || []).map(function (x) { return x.label; }).join('、') || '无') + ' · 输出端口：' + ((def.outputs || []).map(function (x) { return x.label; }).join('、') || '无');
+        host.appendChild(desc);
+    }
+
+    function renderAll() {
+        updateHeader();
+        renderNodes();
+        renderInspector();
+    }
+
+    /* ---------------- 导入 / 导出 / 模板 ---------------- */
+    function exportGraph() {
+        return {
+            version: 1,
+            id: graph.id || '',
+            name: graph.name || '未命名节点图',
+            description: graph.description || '',
+            nodes: graph.nodes.map(function (n) {
+                return { id: n.id, type: n.type, label: n.label || defOf(n.type).label, x: Math.round(n.x), y: Math.round(n.y), params: clone(n.params) };
+            }),
+            edges: graph.edges.map(function (e) { return { id: e.id, from: e.from, fromPort: e.fromPort, to: e.to, toPort: e.toPort }; }),
+            settings: clone(graph.settings || {})
+        };
+    }
+    function loadGraph(raw) {
+        if (!raw || typeof raw !== 'object') return;
+        graph = {
+            version: 1,
+            id: raw.id || '',
+            name: raw.name || '未命名节点图',
+            description: raw.description || '',
+            nodes: [],
+            edges: [],
+            settings: clone(raw.settings || {})
+        };
+        (raw.nodes || []).forEach(function (n) {
+            if (!n) return;
+            var type = n.type || 'input';
+            var def = defOf(type);
+            graph.nodes.push({
+                id: String(n.id || uid('n')),
+                type: type,
+                label: String(n.label || def.label),
+                x: Number.isFinite(Number(n.x)) ? Number(n.x) : 80,
+                y: Number.isFinite(Number(n.y)) ? Number(n.y) : 80,
+                params: Object.assign(clone(def.defaults), n.params && typeof n.params === 'object' ? n.params : {})
+            });
+        });
+        (raw.edges || []).forEach(function (e) {
+            if (!e) return;
+            var from = e.from || e.source || e.fromNode;
+            var to = e.to || e.target || e.toNode;
+            if (!from || !to) return;
+            var fn = findNode(String(from));
+            var tn = findNode(String(to));
+            if (!fn || !tn) return;
+            var fromPort = e.fromPort || e.sourcePort || (defOf(fn.type).outputs[0] || {}).id || 'image';
+            var toPort = e.toPort || e.targetPort || (defOf(tn.type).inputs[0] || {}).id || 'image';
+            graph.edges.push({ id: String(e.id || uid('e')), from: String(from), fromPort: fromPort, to: String(to), toPort: toPort });
+        });
+        selected = null; pendingConnect = null; nodeStates = {};
+        renderAll();
+    }
+    function applyTemplate(kind) {
+        var nodes, edges;
+        if (kind === 'portrait') {
+            graph.name = '人像精修流程';
+            graph.description = '读取 PS 当前文档 → 本地人像精修 → 调色 → 导出 JPG + 分层 PSD';
+            nodes = [
+                { id: 'in', type: 'input', label: '输入', x: 70, y: 170, params: { source: 'upload', note: 'PS 当前文档' } },
+                { id: 'portrait', type: 'portrait', label: '人像精修', x: 340, y: 160, params: { groups: { ng: { amt: 100 }, skin: { smooth: 35, tone: 25 }, blem: { spot: 60 } }, raw: {}, preset: '' } },
+                { id: 'grade', type: 'grade', label: '调色', x: 610, y: 175, params: { preset_code: '', order: 'retouch_then_color' } },
+                { id: 'out', type: 'output', label: '输出', x: 870, y: 175, params: { graded_name: 'graded.jpg', write_layer_pack: true } }
+            ];
+            edges = [
+                { id: 'e1', from: 'in', fromPort: 'image', to: 'portrait', toPort: 'image' },
+                { id: 'e2', from: 'portrait', fromPort: 'canvas', to: 'grade', toPort: 'canvas' },
+                { id: 'e3', from: 'grade', fromPort: 'graded', to: 'out', toPort: 'graded' }
+            ];
+        } else {
+            graph.name = '局部生成回贴流程';
+            graph.description = '识图定框 → 裁剪吸附 → 生成候选 → 蒙版回贴合成 → 调色 → 导出';
+            nodes = [
+                { id: 'in', type: 'input', label: '输入', x: 50, y: 230, params: { source: 'upload', note: '' } },
+                { id: 'detect', type: 'detect', label: '识图定框', x: 300, y: 80, params: { parts: ['face', 'hair'], use_mock: null, det_model: '', retries: 1 } },
+                { id: 'crop', type: 'crop', label: '裁剪吸附', x: 550, y: 80, params: { part: 'face', pad: 30, ratio: '跟原图', tier: '2K', bbox: null } },
+                { id: 'gen', type: 'generate', label: '生成候选', x: 800, y: 80, params: { part: 'face', label: '', prompt: '自然精修皮肤与光影，保留五官比例与皮肤纹理，背景不变。', provider: '', model: '', ratio: '跟原图', pad: 30, tier: '2K', n: 1 } },
+                { id: 'mask', type: 'mask', label: '蒙版', x: 800, y: 360, params: { mode: 'light', protect_person: true, dilate_px: 12 } },
+                { id: 'comp', type: 'composite', label: '回贴合成', x: 1050, y: 220, params: { part: '', label: '', feather_px: 16, strength: 1, color_match: true, max_patch_area_ratio: 0.35, stamp: true } },
+                { id: 'grade', type: 'grade', label: '调色', x: 1300, y: 230, params: { preset_code: '', order: 'retouch_then_color' } },
+                { id: 'out', type: 'output', label: '输出', x: 1540, y: 230, params: { graded_name: 'graded.jpg', write_layer_pack: true } }
+            ];
+            edges = [
+                { id: 'e1', from: 'in', fromPort: 'image', to: 'detect', toPort: 'image' },
+                { id: 'e2', from: 'detect', fromPort: 'boxes', to: 'crop', toPort: 'boxes' },
+                { id: 'e3', from: 'in', fromPort: 'image', to: 'gen', toPort: 'image' },
+                { id: 'e4', from: 'crop', fromPort: 'crop', to: 'gen', toPort: 'crop' },
+                { id: 'e5', from: 'gen', fromPort: 'candidates', to: 'comp', toPort: 'candidates' },
+                { id: 'e6', from: 'in', fromPort: 'image', to: 'mask', toPort: 'image' },
+                { id: 'e7', from: 'mask', fromPort: 'mask', to: 'comp', toPort: 'mask' },
+                { id: 'e8', from: 'comp', fromPort: 'canvas', to: 'grade', toPort: 'canvas' },
+                { id: 'e9', from: 'grade', fromPort: 'graded', to: 'out', toPort: 'graded' }
+            ];
+        }
+        graph.id = ''; graph.nodes = nodes; graph.edges = edges;
+        selected = null; pendingConnect = null; nodeStates = {};
+        renderAll();
+        $('canvasWrap').scrollLeft = 0;
+        toast('已载入模板：' + graph.name + '，可直接修改或执行', 'ok');
+        log('已载入模板：' + graph.name, 'ok');
+    }
+
+    $('graphName').addEventListener('input', function () { graph.name = $('graphName').value || '未命名节点图'; });
+    $('btnNew').addEventListener('click', function () {
+        graph = { version: 1, id: '', name: '未命名节点图', description: '', nodes: [], edges: [], settings: {} };
+        selected = null; pendingConnect = null; nodeStates = {};
+        renderAll();
+        toast('已新建空白节点图，请从左侧添加节点');
+    });
+    $('btnTplPortrait').addEventListener('click', function () { applyTemplate('portrait'); });
+    $('btnTplRetouch').addEventListener('click', function () { applyTemplate('retouch'); });
+    $('btnImport').addEventListener('click', async function () {
+        try {
+            var res = await api.nodegraph.pickJson();
+            if (!res || res.canceled) return;
+            if (!res.graphRaw) { toast(res.error || '解析失败：未返回节点图数据', 'err'); log(res.error || '解析失败', 'err'); return; }
+            loadGraph(res.graphRaw);
+            log('已导入节点图：' + (res.path || '') + '（' + graph.nodes.length + ' 节点 / ' + graph.edges.length + ' 连线）', 'ok');
+            toast('已导入：' + (res.name || graph.name), 'ok');
+            if (res.issues && res.issues.length) log('校验提示：' + res.issues.join('；'), 'warn');
+        } catch (err) {
+            toast('导入失败：' + (err && err.message || err), 'err');
+        }
+    });
+    $('btnExport').addEventListener('click', async function () {
+        if (!graph.nodes.length) return toast('节点图为空，无需导出', 'err');
+        try {
+            var fileName = String(graph.name || 'aurora-nodegraph').replace(/[\\/:*?"<>|]/g, '_') + '.json';
+            var r = await api.nodegraph.saveJson({ graph: exportGraph(), fileName: fileName });
+            if (!r || r.canceled) return;
+            if (!r.ok) { toast(r.error || '保存失败', 'err'); return; }
+            toast('已导出节点图：' + r.path, 'ok');
+            log('已导出节点图 JSON：' + r.path, 'ok');
+        } catch (err) {
+            toast('导出失败：' + (err && err.message || err), 'err');
+        }
+    });
+
+    /* ---------------- 执行 ---------------- */
+    function setRunning(b) {
+        running = !!b;
+        ['btnRun', 'btnImport', 'btnNew', 'btnTplPortrait', 'btnTplRetouch', 'btnPickOut', 'optMock', 'optSkipColor', 'btnExport'].forEach(function (id) { $(id).disabled = !!b; });
+        $('btnStop').disabled = !b;
+        if (!b) updateHeader();
+    }
+    function renderResult(r) {
+        if (!r) return;
+        lastResult = r;
+        var lines = [];
+        if (r.psdPath) lines.push('分层 PSD：' + r.psdPath);
+        if (r.jpgPath) lines.push('成片 JPG：' + r.jpgPath);
+        if (r.outDir) lines.push('输出目录：' + r.outDir);
+        $('resultInfo').textContent = lines.join('\n');
+        $('resultCard').classList.add('is-show');
+    }
+    $('btnPickOut').addEventListener('click', async function () {
+        var res = await api.nodegraph.pickOut();
+        if (!res || !res.ok) return;
+        outDir = res.dir;
+        $('outDir').textContent = '输出：' + outDir;
+        $('outDir').title = outDir;
+    });
+    $('btnRun').addEventListener('click', async function () {
+        if (running) return;
+        var v = validateGraph();
+        if (!v.ok) { toast('节点图还不完整：' + v.issues[0], 'err'); return; }
+        setRunning(true);
+        nodeStates = {};
+        $('resultCard').classList.remove('is-show');
+        $('progBar').style.width = '0%';
+        graph.nodes.forEach(function (n) { nodeStates[n.id] = { status: 'pending' }; });
+        renderNodes();
+        var mock = $('optMock').checked;
+        var skipColor = $('optSkipColor').checked;
+        toast(mock ? '正在离线 mock 执行节点图…' : '正在当前 PS 文档执行节点图…');
+        log('开始执行节点图' + (mock ? '（mock）' : '') + '，输出：' + (outDir || '默认目录'));
+        try {
+            var r = await api.nodegraph.run({ rawGraph: exportGraph(), outDir: outDir, mock: mock, skipColor: skipColor });
+            if (r && r.nodes) { nodeStates = r.nodes; renderNodes(); }
+            if (r && r.ok) {
+                $('progBar').style.width = '100%';
+                renderResult(r);
+                toast('执行完成：结果已留在 PS 分层文档并已导出', 'ok');
+                log('执行完成：PSD ' + (r.psdPath || '') + ' · JPG ' + (r.jpgPath || ''), 'ok');
+            } else {
+                toast('执行失败：' + ((r && r.error) || '未知错误'), 'err');
+                log('执行失败：' + ((r && r.error) || '未知错误'), 'err');
+                if (r && r.outDir) renderResult(r);
+            }
+        } catch (err) {
+            toast('执行异常：' + (err && err.message || err), 'err');
+            log('执行异常：' + (err && err.message || err), 'err');
+        } finally {
+            setRunning(false);
+        }
+    });
+    $('btnStop').addEventListener('click', async function () {
+        try { await api.nodegraph.stop(); log('已发送停止指令', 'err'); toast('正在停止…'); } catch (_) {}
+    });
+    $('btnReveal').addEventListener('click', function () {
+        var p = lastResult && (lastResult.psdPath || lastResult.outDir);
+        if (p) api.nodegraph.reveal(p);
+    });
+    $('btnOpenJpg').addEventListener('click', function () { if (lastResult && lastResult.jpgPath) api.nodegraph.openPath(lastResult.jpgPath); });
+    $('btnOpenPsd').addEventListener('click', function () { if (lastResult && lastResult.psdPath) api.nodegraph.openPath(lastResult.psdPath); });
+    $('btnClearLog').addEventListener('click', function () { $('log').innerHTML = ''; });
+
+    api.nodegraph.onEvent(function (ev) {
+        if (!ev || !ev.type) return;
+        if (ev.type === 'log') {
+            if (ev.message) log(ev.message, ev.level === 'err' ? 'err' : (ev.level === 'ok' ? 'ok' : ''));
+        } else if (ev.type === 'progress') {
+            if (ev.nodes) { nodeStates = ev.nodes; renderNodes(); }
+            if (ev.total) {
+                var pct = Math.round((ev.done || 0) / ev.total * 100);
+                $('progBar').style.width = Math.max(4, Math.min(100, pct)) + '%';
+            }
+        }
+    });
+
+    // 键盘删除
+    document.addEventListener('keydown', function (e) {
+        if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+        var tag = (e.target && e.target.tagName || '').toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+        if (!selected) return;
+        e.preventDefault();
+        deleteSelected();
+    });
+    // 点击空白取消选择
+    $('canvas').addEventListener('pointerdown', function (e) {
+        if (e.target === $('canvas') || e.target === $('edgesSvg') || e.target === $('nodesLayer')) {
+            selected = null;
+            pendingConnect = null;
+            renderAll();
+        }
+    });
+
+    function paintSide(st) {
+        if (!st) return;
+        var side = st.side || st.preferredSide || 'left';
+        $('btnSideLeft').classList.toggle('is-active', side === 'left');
+        $('btnSideRight').classList.toggle('is-active', side === 'right');
+    }
+    $('btnSideLeft').addEventListener('click', async function () { paintSide(await api.popup.setSide('left')); });
+    $('btnSideRight').addEventListener('click', async function () { paintSide(await api.popup.setSide('right')); });
+    $('btnClose').addEventListener('click', function () { api.popup.close(); });
+    api.popup.getState().then(paintSide).catch(function () {});
+    api.popup.onState(paintSide);
+
+    // 初始化
+    renderPalette();
+    applyTemplate('portrait');
+    $('validBadge').textContent = '可执行';
+    api.nodegraph.status().then(function (st) {
+        if (!st) return;
+        if (st.outDir) {
+            outDir = st.outDir;
+            $('outDir').textContent = '输出：' + outDir;
+            $('outDir').title = outDir;
+        }
+        if (st.result && st.result.nodes) {
+            nodeStates = st.result.nodes || {};
+            renderNodes();
+            renderResult(st.result);
+        }
+    }).catch(function () {});
+})();
+</script>
+</body>
+</html>

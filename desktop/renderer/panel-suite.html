@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Aurora Studio · 修图工作台</title>
+<link rel="stylesheet" href="wechat-v5.css">
+<link rel="stylesheet" href="panel-shell.css">
+<style>
+    /* 修图工作台：把 人像精修 / 节点图 / 图层包 / 自动修图 融合在同一个窗口内，
+       左侧统一模块栏切换，四个模块常驻同一窗口并保留各自状态，不再拆成四个独立弹窗 */
+    .suite-body { flex: 1; min-height: 0; display: flex; align-items: stretch; }
+    .suite-rail { width: 68px; flex-shrink: 0; background: var(--wx-surface); border-right: 1px solid var(--wx-line); display: flex; flex-direction: column; padding: 8px 5px; gap: 5px; overflow-y: auto; }
+    .suite-rail-item { border: 1px solid transparent; background: transparent; border-radius: 10px; padding: 8px 2px 7px; display: flex; flex-direction: column; align-items: center; gap: 4px; cursor: pointer; color: var(--wx-text-2); font-family: inherit; font-size: 11px; line-height: 1.2; text-align: center; }
+    .suite-rail-item .ico { width: 28px; height: 28px; border-radius: 8px; background: var(--wx-surface-2); display: inline-flex; align-items: center; justify-content: center; font-size: 14px; color: var(--wx-text-2); }
+    .suite-rail-item:hover { background: var(--wx-surface-2); }
+    .suite-rail-item.is-active { background: var(--wx-green-soft); border-color: var(--wx-green-border); color: var(--wx-green); font-weight: 600; }
+    .suite-rail-item.is-active .ico { background: var(--wx-surface); color: var(--wx-green); }
+    .suite-stage { position: relative; flex: 1; min-width: 0; min-height: 0; background: var(--wx-page-bg); overflow: hidden; }
+    .suite-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--wx-page-bg); display: none; }
+    .suite-frame.is-active { display: block; }
+    .suite-tip { font-size: 11px; color: var(--wx-muted); padding: 6px 6px 2px; line-height: 1.5; text-align: center; }
+    @media (max-width: 620px) {
+        .suite-rail { width: 52px; padding: 6px 3px; gap: 4px; }
+        .suite-rail-item { font-size: 10px; padding: 6px 1px 5px; }
+        .suite-rail-item .ico { width: 24px; height: 24px; font-size: 12px; }
+        .suite-tip { display: none; }
+    }
+</style>
+</head>
+<body class="theme-gray">
+<div class="ap-panel">
+    <div class="ap-head">
+        <div class="ap-title">修图工作台 <small>人像精修 · 节点图 · 图层包 · 自动修图</small></div>
+        <div class="ap-head-btns">
+            <span class="ap-free-hint" title="拖动标题栏可自由移动，拖动窗口边缘可缩放">拖动 / 缩放</span>
+            <button class="ap-hbtn" id="btnSideLeft" title="吸附到 Photoshop 左侧">左</button>
+            <button class="ap-hbtn" id="btnSideRight" title="吸附到 Photoshop 右侧">右</button>
+            <button class="ap-hbtn ap-close" id="btnClose" title="关闭">✕</button>
+        </div>
+    </div>
+    <div class="suite-body">
+        <nav class="suite-rail" id="suiteRail" aria-label="修图模块"></nav>
+        <section class="suite-stage" id="suiteStage"></section>
+    </div>
+</div>
+<script src="panel-common.js"></script>
+<script>
+(function () {
+    var api = window.AuroraPanelAPI;
+    var $ = function (id) { return document.getElementById(id); };
+
+    var MODULES = [
+        { id: 'portrait', label: '人像精修', ico: '◐', file: 'panel-portrait.html' },
+        { id: 'nodegraph', label: '节点图', ico: '⌘', file: 'panel-nodegraph.html' },
+        { id: 'layerpack', label: '图层包', ico: '▤', file: 'panel-layerpack.html' },
+        { id: 'autofix', label: '自动修图', ico: '✦', file: 'panel-autofix.html' }
+    ];
+    var STORE_KEY = 'aurora_suite_module';
+    var frames = {};
+    var buttons = {};
+    var active = '';
+
+    function readInitialModule() {
+        var fromQuery = '';
+        try {
+            var m = /[?&]module=([a-z]+)/i.exec(String(location.search || ''));
+            if (m) fromQuery = m[1].toLowerCase();
+        } catch (ignore) {}
+        if (fromQuery && MODULES.some(function (x) { return x.id === fromQuery; })) return fromQuery;
+        try {
+            var saved = localStorage.getItem(STORE_KEY) || '';
+            if (saved && MODULES.some(function (x) { return x.id === saved; })) return saved;
+        } catch (ignore) {}
+        return MODULES[0].id;
+    }
+
+    function buildModules() {
+        var rail = $('suiteRail');
+        var stage = $('suiteStage');
+        MODULES.forEach(function (m) {
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'suite-rail-item';
+            btn.setAttribute('data-module', m.id);
+            btn.title = m.label;
+            btn.innerHTML = '<span class="ico">' + m.ico + '</span><span>' + m.label + '</span>';
+            btn.addEventListener('click', function () { activate(m.id); });
+            rail.appendChild(btn);
+            buttons[m.id] = btn;
+
+            var frame = document.createElement('iframe');
+            frame.className = 'suite-frame';
+            frame.setAttribute('data-module', m.id);
+            frame.setAttribute('title', m.label);
+            frame.src = m.file + '?embed=1';
+            stage.appendChild(frame);
+            frames[m.id] = frame;
+        });
+        var tip = document.createElement('div');
+        tip.className = 'suite-tip';
+        tip.textContent = '四合一工作台';
+        rail.appendChild(tip);
+    }
+
+    function activate(id, persist) {
+        if (!frames[id]) id = MODULES[0].id;
+        active = id;
+        MODULES.forEach(function (m) {
+            var on = m.id === id;
+            if (buttons[m.id]) buttons[m.id].classList.toggle('is-active', on);
+            if (frames[m.id]) frames[m.id].classList.toggle('is-active', on);
+        });
+        if (persist !== false) {
+            try { localStorage.setItem(STORE_KEY, id); } catch (ignore) {}
+        }
+    }
+
+    function paintSide(st) {
+        if (!st) return;
+        var side = st.side || st.preferredSide || 'left';
+        $('btnSideLeft').classList.toggle('is-active', side === 'left');
+        $('btnSideRight').classList.toggle('is-active', side === 'right');
+    }
+    $('btnSideLeft').addEventListener('click', async function () { paintSide(await api.popup.setSide('left')); });
+    $('btnSideRight').addEventListener('click', async function () { paintSide(await api.popup.setSide('right')); });
+    $('btnClose').addEventListener('click', function () { api.popup.close(); });
+    api.popup.getState().then(paintSide).catch(function () {});
+    api.popup.onState(paintSide);
+
+    buildModules();
+    activate(readInitialModule(), false);
+})();
+</script>
+</body>
+</html>

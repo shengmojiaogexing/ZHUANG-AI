@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>Aurora Studio 桥接端</title>
+    <link rel="stylesheet" href="bridge.css">
+</head>
+<body>
+    <div class="br-app">
+        <div class="br-head">
+            <div class="br-brand">
+                <div class="br-logo">A</div>
+                <div>
+                    <div class="br-title">Aurora Studio 桥接端</div>
+                    <div class="br-sub">ws://127.0.0.1:19876</div>
+                </div>
+            </div>
+            <div class="br-btn" id="btnReconnect" role="button" tabindex="0">重连</div>
+        </div>
+
+        <div class="br-status-card" id="statusCard">
+            <div class="br-status-row">
+                <span class="br-dot" id="statusDot"></span>
+                <span class="br-status-text" id="statusText">等待桌面端连接…</span>
+            </div>
+            <div class="br-doc-text" id="docText">当前文档：检测中…</div>
+        </div>
+
+        <div class="br-log-head">
+            <span>桥接活动日志</span>
+            <span class="br-count" id="rpcCount">0 次调用</span>
+        </div>
+        <div class="br-log-list" id="logList">
+            <div class="br-log-empty">打开桌面版 Aurora Studio 后将自动连接。</div>
+        </div>
+    </div>
+
+    <script src="lib/core.js"></script>
+    <script src="lib/ps-host.js"></script>
+    <script src="lib/color-match.service.js"></script>
+    <script src="lib/place-image.js"></script>
+    <script src="lib/neutral-gray.js"></script>
+    <script src="bridge.js"></script>
+</body>
+</html>

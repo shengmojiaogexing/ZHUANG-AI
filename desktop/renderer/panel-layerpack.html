@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Aurora Studio · 图层包</title>
+<link rel="stylesheet" href="wechat-v5.css">
+<link rel="stylesheet" href="panel-shell.css">
+<script src="panel-embed.js"></script>
+<style>
+    .lp-drop { border: 1px dashed var(--wx-line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; background: var(--wx-surface-2); transition: border-color .15s ease, background .15s ease; }
+    .lp-drop.is-over { border-color: var(--wx-green); background: var(--wx-green-soft); }
+    .lp-drop-head { display: flex; align-items: center; gap: 8px; }
+    .lp-drop-ico { width: 34px; height: 34px; border-radius: 10px; background: var(--wx-surface); border: 1px solid var(--wx-line); display: inline-flex; align-items: center; justify-content: center; color: var(--wx-green); font-size: 16px; flex-shrink: 0; }
+    .lp-drop-main { flex: 1; min-width: 0; }
+    .lp-drop-title { font-size: 12.5px; font-weight: 600; color: var(--wx-text); }
+    .lp-drop-sub { font-size: 11.5px; color: var(--wx-muted); margin-top: 2px; }
+    .lp-path-row { display: flex; align-items: center; gap: 6px; }
+    .lp-path-row .ap-path { background: var(--wx-surface); }
+    .lp-copy { flex-shrink: 0; width: 28px; height: 28px; border-radius: 7px; border: 1px solid var(--wx-line); background: var(--wx-surface); color: var(--wx-text-2); cursor: pointer; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; }
+    .lp-copy:hover { background: var(--wx-surface-2); color: var(--wx-text); }
+    .lp-tree-wrap { border: 1px solid var(--wx-line-soft); border-radius: 9px; background: var(--wx-surface-2); overflow: hidden; }
+    .lp-tree-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 9px; font-size: 11.5px; color: var(--wx-muted); border-bottom: 1px solid var(--wx-line-soft); }
+    .lp-tree { max-height: 190px; padding: 6px 8px; font-size: 12px; line-height: 1.65; }
+    .lp-row { display: flex; align-items: center; gap: 6px; padding: 2px 0; min-width: 0; }
+    .lp-row.grp { font-weight: 600; color: var(--wx-text); cursor: pointer; }
+    .lp-row .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .lp-row .meta { color: var(--wx-muted); font-size: 11px; white-space: nowrap; }
+    .lp-row.hid .nm { color: var(--wx-muted); }
+    .lp-row .tw { width: 12px; display: inline-block; color: var(--wx-muted); font-size: 10px; }
+    .lp-tree-empty { padding: 12px; text-align: center; color: var(--wx-muted); font-size: 12px; }
+    .lp-out-note { font-size: 11.5px; color: var(--wx-muted); line-height: 1.5; }
+    .lp-result { border: 1px solid var(--wx-green-border); background: var(--wx-green-soft); border-radius: 10px; padding: 9px 10px; display: none; flex-direction: column; gap: 6px; }
+    .lp-result.is-show { display: flex; }
+    .lp-result-title { font-size: 12px; font-weight: 600; color: var(--wx-green); }
+    .lp-result-path { font-size: 11.5px; color: var(--wx-text-2); word-break: break-all; line-height: 1.5; }
+    .lp-log-head { display: flex; align-items: center; justify-content: space-between; }
+    .lp-log { min-height: 96px; max-height: 150px; }
+</style>
+</head>
+<body class="theme-gray">
+<div class="ap-panel">
+    <div class="ap-head">
+        <div class="ap-title">图层包 · 建层导出 PSD <small>可自由拖动 / 缩放</small></div>
+        <div class="ap-head-btns">
+            <span class="ap-free-hint" title="拖动标题栏可自由移动，拖动窗口边缘可缩放">拖动 / 缩放</span>
+            <button class="ap-hbtn" id="btnSideLeft" title="吸附到 Photoshop 左侧">左</button>
+            <button class="ap-hbtn" id="btnSideRight" title="吸附到 Photoshop 右侧">右</button>
+            <button class="ap-hbtn ap-close" id="btnClose" title="关闭">✕</button>
+        </div>
+    </div>
+    <div class="ap-body">
+        <div class="ap-card">
+            <div class="ap-card-head">
+                <div class="ap-card-title"><span class="ap-step-idx">1</span> 选择图层包</div>
+                <button class="ap-btn sm ghost" id="btnClearPack" title="清空当前选择">清空</button>
+            </div>
+            <div class="lp-drop" id="dropZone">
+                <div class="lp-drop-head">
+                    <div class="lp-drop-ico">▤</div>
+                    <div class="lp-drop-main">
+                        <div class="lp-drop-title">把图层包文件夹或 layer_pack.json 拖到这里</div>
+                        <div class="lp-drop-sub">服务器产出的「顺序命名图层文件夹 + layer_pack.json」，不含 PSD</div>
+                    </div>
+                </div>
+                <div class="lp-path-row">
+                    <div class="ap-path" id="packPath">尚未选择图层包</div>
+                    <button class="lp-copy" id="btnCopyPack" title="复制路径">⧉</button>
+                </div>
+                <div class="ap-row wrap">
+                    <button class="ap-btn" id="btnPickFolder">选文件夹</button>
+                    <button class="ap-btn" id="btnPickJson">选 JSON</button>
+                    <button class="ap-btn" id="btnDemo">生成演示图层包</button>
+                    <button class="ap-btn ghost" id="btnParse">重新读取清单</button>
+                </div>
+            </div>
+            <div class="ap-stat" id="packStats"></div>
+            <div class="lp-tree-wrap" id="treeWrap" style="display:none;">
+                <div class="lp-tree-head">
+                    <span>图层结构（自底向上）</span>
+                    <span id="treeSummary">—</span>
+                </div>
+                <div class="ap-tree lp-tree" id="packTree"></div>
+            </div>
+        </div>
+
+        <div class="ap-card">
+            <div class="ap-card-head">
+                <div class="ap-card-title"><span class="ap-step-idx">2</span> 导出 PSD</div>
+                <span class="ap-badge" id="outBadge">自动命名</span>
+            </div>
+            <div class="lp-path-row">
+                <div class="ap-path" id="outPath">默认输出到图层包目录（名称.psd）</div>
+                <button class="lp-copy" id="btnCopyOut" title="复制路径">⧉</button>
+            </div>
+            <div class="ap-row wrap">
+                <button class="ap-btn sm" id="btnPickSave">选择保存路径</button>
+                <button class="ap-btn sm ghost" id="btnResetOut">恢复默认输出</button>
+            </div>
+            <div class="lp-out-note" id="outNote">未指定时自动输出到图层包目录：图层包名.psd，并附带导入报告 .import.json</div>
+            <button class="ap-btn primary grow" id="btnImport" style="height:36px;">导入 Photoshop 并导出 PSD</button>
+            <div class="ap-progress"><i id="progressBar"></i></div>
+            <div class="ap-toast" id="toast">等待导入</div>
+            <div class="lp-result" id="resultCard">
+                <div class="lp-result-title">✓ PSD 已导出</div>
+                <div class="lp-result-path" id="resultInfo"></div>
+                <div class="ap-row wrap">
+                    <button class="ap-btn sm" id="btnReveal">在资源管理器中显示</button>
+                    <button class="ap-btn sm" id="btnOpenPsd">打开 PSD</button>
+                    <button class="ap-btn sm ghost" id="btnCopyResult">复制 PSD 路径</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="ap-card" style="flex:1;min-height:130px;">
+            <div class="lp-log-head">
+                <div class="ap-card-title"><span class="ap-step-idx">3</span> 执行日志</div>
+                <button class="ap-btn sm ghost" id="btnClearLog">清空日志</button>
+            </div>
+            <div class="ap-log lp-log" id="log"></div>
+        </div>
+    </div>
+</div>
+<script src="panel-common.js"></script>
+<script>
+(function () {
+    var api = window.AuroraPanelAPI;
+    var $ = function (id) { return document.getElementById(id); };
+    var STORE_KEY = 'aurora_layerpack_panel_v1';
+    var packPath = '';
+    var outPath = '';
+    var lastOut = '';
+    var lastInfo = null;
+    var busy = false;
+    var collapsed = {};
+
+    function loadStore() {
+        try { return JSON.parse(localStorage.getItem(STORE_KEY) || '{}') || {}; } catch (_) { return {}; }
+    }
+    function saveStore() {
+        try {
+            localStorage.setItem(STORE_KEY, JSON.stringify({ packPath: packPath, outPath: outPath, collapsed: collapsed }));
+        } catch (_) {}
+    }
+    function log(msg, level) {
+        var line = document.createElement('div');
+        line.className = 'ap-log-line' + (level ? ' ' + level : '');
+        var t = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+        line.textContent = '[' + t + '] ' + msg;
+        $('log').appendChild(line);
+        $('log').scrollTop = $('log').scrollHeight;
+    }
+    function toast(msg, level) {
+        var el = $('toast');
+        el.className = 'ap-toast' + (level ? ' ' + level : '');
+        el.textContent = msg;
+    }
+    function setBusy(b) {
+        busy = !!b;
+        ['btnImport', 'btnParse', 'btnDemo', 'btnPickFolder', 'btnPickJson', 'btnClearPack'].forEach(function (id) { $(id).disabled = busy; });
+        if (!busy) $('progressBar').style.width = lastOut ? '100%' : '0';
+        else $('progressBar').style.width = '35%';
+    }
+    function defaultOutText() {
+        if (!packPath) return '默认输出到图层包目录（名称.psd）';
+        if (!lastInfo || !lastInfo.name) return '默认输出到图层包目录（名称.psd）';
+        var base = String(lastInfo.name || '图层包').replace(/[\\/:*?"<>|]/g, '_');
+        return '默认输出到图层包目录：' + base + '.psd';
+    }
+    function refreshOutUi() {
+        if (outPath) {
+            $('outPath').textContent = outPath;
+            $('outPath').title = outPath;
+            $('outBadge').textContent = '自定义路径';
+            $('outBadge').className = 'ap-badge ok';
+            $('outNote').textContent = '将直接写入指定路径；同名文件会被覆盖（同时生成 .import.json 报告）';
+        } else {
+            $('outPath').textContent = defaultOutText();
+            $('outPath').title = '';
+            $('outBadge').textContent = '自动命名';
+            $('outBadge').className = 'ap-badge';
+            $('outNote').textContent = '未指定时自动输出到图层包目录：图层包名.psd，并附带导入报告 .import.json';
+        }
+    }
+    function setPack(p, clearOut) {
+        packPath = p || '';
+        if (clearOut) outPath = '';
+        $('packPath').textContent = packPath || '尚未选择图层包';
+        $('packPath').title = packPath || '';
+        $('packPath').style.color = packPath ? 'var(--wx-text)' : 'var(--wx-muted)';
+        saveStore();
+        refreshOutUi();
+    }
+    function setOut(p) {
+        outPath = p || '';
+        saveStore();
+        refreshOutUi();
+    }
+
+    function renderPack(info) {
+        lastInfo = info;
+        var stats = $('packStats');
+        stats.innerHTML = '';
+        if (!info) { $('treeWrap').style.display = 'none'; refreshOutUi(); return; }
+        var st = info.stats || {};
+        var items = [
+            '画布 ' + info.width + '×' + info.height + ' @' + (info.resolution || 72) + 'dpi',
+            '图层 ' + (st.layers || 0),
+            '分组 ' + (st.groups || 0),
+            '默认隐藏 ' + (st.hidden || 0),
+            '顺序 ' + (info.stackOrder === 'top_first' || info.stackOrder === 'top-to-bottom' ? '顶→底' : '底→顶')
+        ];
+        items.forEach(function (t) {
+            var s = document.createElement('span');
+            s.className = 'ap-pill';
+            s.textContent = t;
+            stats.appendChild(s);
+        });
+        var tree = $('packTree');
+        tree.innerHTML = '';
+        var treeWrap = $('treeWrap');
+        var totalNodes = 0;
+        function walk(nodes, depth) {
+            (nodes || []).forEach(function (n) {
+                totalNodes++;
+                var row = document.createElement('div');
+                row.className = 'lp-row' + (n.type === 'group' ? ' grp' : (n.visible === false ? ' hid' : ''));
+                row.style.paddingLeft = (depth * 14) + 'px';
+                var key = (n.type === 'group' ? 'g:' : 'l:') + (n.name || '') + ':' + depth;
+                var isCollapsed = !!collapsed[key];
+                if (n.type === 'group') {
+                    var tw = document.createElement('span');
+                    tw.className = 'tw';
+                    tw.textContent = isCollapsed ? '▸' : '▾';
+                    row.appendChild(tw);
+                    var nm = document.createElement('span');
+                    nm.className = 'nm';
+                    nm.textContent = n.name || '图层组';
+                    row.appendChild(nm);
+                    var cnt = document.createElement('span');
+                    cnt.className = 'meta';
+                    cnt.textContent = (n.children || []).length + ' 层' + (n.visible === false ? ' · 隐藏' : '');
+                    row.appendChild(cnt);
+                    row.addEventListener('click', function () {
+                        collapsed[key] = !collapsed[key];
+                        saveStore();
+                        renderPack(lastInfo);
+                    });
+                } else {
+                    var dot = document.createElement('span');
+                    dot.className = 'tw';
+                    dot.textContent = n.visible === false ? '○' : '●';
+                    row.appendChild(dot);
+                    var nm2 = document.createElement('span');
+                    nm2.className = 'nm';
+                    nm2.textContent = n.name || '';
+                    nm2.title = n.file || '';
+                    row.appendChild(nm2);
+                    var meta = document.createElement('span');
+                    meta.className = 'meta';
+                    var op = Math.round((Number(n.opacity) || 1) * 100);
+                    meta.textContent = (n.blendMode && n.blendMode !== 'normal' ? n.blendMode + ' · ' : '') + '偏移(' + n.x + ',' + n.y + ')' + (op !== 100 ? ' · ' + op + '%' : '');
+                    row.appendChild(meta);
+                    if (n.visible === false) {
+                        var tag = document.createElement('span');
+                        tag.className = 'ap-badge';
+                        tag.textContent = '隐藏';
+                        row.appendChild(tag);
+                    }
+                }
+                tree.appendChild(row);
+                if (n.type === 'group' && !isCollapsed) walk(n.children || [], depth + 1);
+            });
+        }
+        walk(info.layers || [], 0);
+        treeWrap.style.display = totalNodes ? 'block' : 'none';
+        $('treeSummary').textContent = (info.name || '未命名') + ' · ' + totalNodes + ' 项';
+        refreshOutUi();
+    }
+
+    async function parsePack() {
+        if (!packPath) { toast('请先选择图层包文件夹或 layer_pack.json', 'err'); return false; }
+        setBusy(true);
+        try {
+            var info = await api.layerpack.parse(packPath);
+            renderPack(info);
+            (info.warnings || []).forEach(function (w) { log('清单提示：' + w, 'warn'); });
+            if (!outPath) {
+                var base = String(info.name || '图层包').replace(/[\\/:*?"<>|]/g, '_');
+                toast('已读取：' + info.name + '（' + info.width + '×' + info.height + '，' + info.stats.layers + ' 层），默认输出 ' + base + '.psd');
+            } else toast('清单读取成功');
+            log('清单：' + info.name + ' · ' + info.width + '×' + info.height + ' · ' + info.stats.layers + ' 层 / ' + info.stats.groups + ' 组', 'ok');
+            return true;
+        } catch (err) {
+            var msg = err && err.message ? err.message : String(err);
+            toast('解析失败：' + msg, 'err');
+            log('解析失败：' + msg, 'err');
+            renderPack(null);
+            return false;
+        } finally { setBusy(false); }
+    }
+
+    async function choosePack(p) {
+        if (!p) return;
+        setPack(p, true);
+        lastOut = '';
+        $('resultCard').classList.remove('is-show');
+        await parsePack();
+    }
+
+    $('btnPickFolder').addEventListener('click', async function () {
+        var p = await api.layerpack.pick('folder');
+        if (p) await choosePack(p);
+    });
+    $('btnPickJson').addEventListener('click', async function () {
+        var p = await api.layerpack.pick('json');
+        if (p) await choosePack(p);
+    });
+    $('btnClearPack').addEventListener('click', function () {
+        lastInfo = null;
+        lastOut = '';
+        setPack('', true);
+        renderPack(null);
+        $('packStats').innerHTML = '';
+        $('resultCard').classList.remove('is-show');
+        toast('已清空');
+    });
+    $('btnParse').addEventListener('click', parsePack);
+    function copyText(text, okMsg) {
+        try {
+            if (api.shell && typeof api.shell.copyText === 'function') api.shell.copyText(text);
+            else if (navigator.clipboard) navigator.clipboard.writeText(text);
+            toast(okMsg || '路径已复制');
+        } catch (_) { toast('复制失败', 'err'); }
+    }
+    $('btnCopyPack').addEventListener('click', function () {
+        if (!packPath) return toast('尚未选择图层包', 'err');
+        copyText(packPath, '图层包路径已复制');
+    });
+    $('btnCopyOut').addEventListener('click', function () {
+        var t = outPath || (lastInfo ? defaultOutText() : '');
+        if (!t) return;
+        copyText(t, '输出路径已复制');
+    });
+    $('btnCopyResult').addEventListener('click', function () {
+        if (!lastOut) return;
+        copyText(lastOut, 'PSD 路径已复制');
+    });
+    $('btnPickSave').addEventListener('click', async function () {
+        var base = lastInfo && lastInfo.name ? lastInfo.name : '图层包';
+        var p = await api.layerpack.pickSave(base);
+        if (!p) return;
+        setOut(p);
+        toast('已设置输出路径');
+    });
+    $('btnResetOut').addEventListener('click', function () {
+        setOut('');
+        toast('已恢复默认输出到图层包目录');
+    });
+    $('btnDemo').addEventListener('click', async function () {
+        setBusy(true);
+        try {
+            var r = await api.layerpack.createDemo('');
+            await choosePack(r.dir);
+            log('已生成演示图层包：' + r.dir, 'ok');
+        } catch (err) {
+            var msg = err && err.message ? err.message : String(err);
+            toast('生成演示包失败：' + msg, 'err');
+            log('生成演示包失败：' + msg, 'err');
+        } finally { setBusy(false); }
+    });
+    $('btnImport').addEventListener('click', async function () {
+        if (busy) return;
+        if (!packPath) return toast('请先选择图层包', 'err');
+        setBusy(true);
+        lastOut = '';
+        $('resultCard').classList.remove('is-show');
+        toast('正在 Photoshop 中建层并导出 PSD…');
+        log('开始导入：' + packPath + (outPath ? (' → ' + outPath) : '（自动输出）'));
+        try {
+            var r = await api.layerpack.importPack({ packPath: packPath, outPath: outPath || '' });
+            lastOut = r.outPath;
+            $('progressBar').style.width = '100%';
+            toast('完成：' + r.layerCount + ' 层 / ' + r.groupCount + ' 组，已导出 PSD（' + r.elapsedMs + 'ms）', 'ok');
+            log('建层完成：' + r.name + '，图层 ' + r.layerCount + '，分组 ' + r.groupCount + (r.engine ? '，引擎 ' + r.engine : '') + (r.docId ? '，PS 文档 ID ' + r.docId : ''), 'ok');
+            (r.placed || []).slice(0, 40).forEach(function (x) {
+                log('  · ' + x.name + ' → 偏移(' + x.x + ',' + x.y + ') 可见=' + x.visible + ' 不透明度=' + x.opacity + '% 混合=' + x.blendMode + (x.grouped ? '（组内）' : ''));
+            });
+            if ((r.placed || []).length > 40) log('  · … 其余 ' + (r.placed.length - 40) + ' 个图层已省略');
+            log('PSD 已导出：' + r.outPath, 'ok');
+            $('resultInfo').textContent = r.outPath + '  ·  ' + r.layerCount + ' 层 / ' + r.groupCount + ' 组' + (r.engine ? '  ·  ' + r.engine : '');
+            $('resultCard').classList.add('is-show');
+            // 成功后把自动输出路径固定展示
+            if (!outPath && r.outPath) {
+                outPath = r.outPath;
+                saveStore();
+                refreshOutUi();
+            }
+        } catch (err) {
+            var msg = err && err.message ? err.message : String(err);
+            toast('导入失败：' + msg, 'err');
+            log('导入失败：' + msg, 'err');
+            $('progressBar').style.width = '0';
+        } finally { setBusy(false); }
+    });
+    $('btnReveal').addEventListener('click', function () { if (lastOut) api.shell.reveal(lastOut); });
+    $('btnOpenPsd').addEventListener('click', function () { if (lastOut) api.shell.openPath(lastOut); });
+    $('btnClearLog').addEventListener('click', function () { $('log').innerHTML = ''; });
+
+    // 拖拽文件夹 / JSON 到面板
+    (function () {
+        var zone = $('dropZone');
+        ['dragenter', 'dragover'].forEach(function (ev) {
+            zone.addEventListener(ev, function (e) { e.preventDefault(); e.stopPropagation(); zone.classList.add('is-over'); });
+        });
+        ['dragleave', 'drop'].forEach(function (ev) {
+            zone.addEventListener(ev, function (e) { e.preventDefault(); e.stopPropagation(); zone.classList.remove('is-over'); });
+        });
+        zone.addEventListener('drop', function (e) {
+            var files = e.dataTransfer && e.dataTransfer.files;
+            if (!files || !files.length) return;
+            var f = files[0];
+            var p = '';
+            try { p = api.getFilePath ? api.getFilePath(f) : (f.path || ''); } catch (_) { p = ''; }
+            if (!p) return toast('无法读取拖入路径，请点击按钮选择', 'err');
+            choosePack(p);
+        });
+    })();
+
+    function paintSide(st) {
+        if (!st) return;
+        var side = st.side || st.preferredSide || 'left';
+        $('btnSideLeft').classList.toggle('is-active', side === 'left');
+        $('btnSideRight').classList.toggle('is-active', side === 'right');
+    }
+    $('btnSideLeft').addEventListener('click', async function () { paintSide(await api.popup.setSide('left')); });
+    $('btnSideRight').addEventListener('click', async function () { paintSide(await api.popup.setSide('right')); });
+    $('btnClose').addEventListener('click', function () { api.popup.close(); });
+    api.popup.getState().then(paintSide).catch(function () {});
+    api.popup.onState(paintSide);
+
+    // 恢复上次路径（存在则自动读取清单）
+    (function restore() {
+        var st = loadStore();
+        collapsed = st.collapsed || {};
+        if (st.packPath) {
+            packPath = st.packPath;
+            outPath = st.outPath || '';
+            $('packPath').textContent = packPath;
+            $('packPath').title = packPath;
+            $('packPath').style.color = 'var(--wx-text)';
+            refreshOutUi();
+            parsePack().catch(function () {});
+        }
+    })();
+})();
+</script>
+</body>
+</html>

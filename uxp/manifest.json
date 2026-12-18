@@ -1,0 +1,49 @@
+{
+    "manifestVersion": 6,
+    "id": "com.malou.ai.panel",
+    "name": "Aurora Studio",
+    "version": "5.10.5",
+    "main": "index.html",
+    "host": {
+        "app": "PS",
+        "minVersion": "25.0.0",
+        "data": {
+            "apiVersion": 2
+        }
+    },
+    "entrypoints": [
+        {
+            "type": "panel",
+            "id": "malouAiPanel",
+            "label": {
+                "default": "Aurora Studio"
+            },
+            "minimumSize": {
+                "width": 350,
+                "height": 540
+            },
+            "maximumSize": {
+                "width": 1200,
+                "height": 2000
+            },
+            "preferredDockedSize": {
+                "width": 410,
+                "height": 880
+            },
+            "preferredFloatingSize": {
+                "width": 410,
+                "height": 880
+            }
+        }
+    ],
+    "addon": {
+        "name": "TartTone.uxpaddon"
+    },
+    "requiredPermissions": {
+        "enableAddon": true,
+        "network": {
+            "domains": "all"
+        },
+        "localFileSystem": "fullAccess"
+    }
+}

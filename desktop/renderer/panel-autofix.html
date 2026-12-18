@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Aurora Studio · 自动修图</title>
+<link rel="stylesheet" href="wechat-v5.css">
+<link rel="stylesheet" href="panel-shell.css">
+<script src="panel-embed.js"></script>
+<style>
+    .af-folder { display: grid; grid-template-columns: 1fr; gap: 9px; }
+    .af-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .af-field-label { font-size: 11.5px; color: var(--wx-text-2); }
+    .af-path-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .af-path-line .ap-path { background: var(--wx-surface-2); }
+    .af-flags { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding-top: 2px; }
+    .af-count { font-size: 11.5px; color: var(--wx-green); background: var(--wx-green-soft); border: 1px solid var(--wx-green-border); padding: 2px 8px; border-radius: 6px; white-space: nowrap; }
+    .af-count.is-zero { color: var(--wx-muted); background: var(--wx-surface-2); border-color: var(--wx-line-soft); }
+    .af-steps { display: flex; flex-direction: column; gap: 9px; }
+    .af-step { border: 1px solid var(--wx-line); border-radius: 11px; background: var(--wx-surface-2); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+    .af-step-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .af-step-head .ap-step-title { flex: 1; min-width: 0; background: var(--wx-surface); }
+    .af-mini { width: 26px; height: 26px; border-radius: 7px; border: 1px solid var(--wx-line); background: var(--wx-surface); color: var(--wx-text-2); cursor: pointer; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .af-mini:hover { background: var(--wx-surface-2); color: var(--wx-text); }
+    .af-mini:disabled { opacity: .35; cursor: default; }
+    .af-mini.danger { color: var(--wx-danger); border-color: #f0c8c8; background: var(--wx-danger-soft); }
+    .af-grid { display: grid; grid-template-columns: minmax(96px, 1.6fr) 78px 82px 78px; gap: 7px; align-items: end; }
+    .af-grid .ap-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+    .af-grid .ap-field-label { font-size: 11px; color: var(--wx-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .af-grid .ap-input, .af-grid .ap-select { height: 30px; padding: 4px 7px; }
+    .af-prompt-wrap { display: flex; flex-direction: column; gap: 3px; }
+    .af-prompt-wrap textarea { min-height: 62px; height: 62px; resize: vertical; line-height: 1.5; }
+    .af-log-head { display: flex; align-items: center; justify-content: space-between; }
+    @media (max-width: 430px) {
+        .af-grid { grid-template-columns: 1fr 1fr; }
+    }
+</style>
+</head>
+<body class="theme-gray">
+<div class="ap-panel">
+    <div class="ap-head">
+        <div class="ap-title">自动修图 · 工序批处理 <small>可自由拖动 / 缩放</small></div>
+        <div class="ap-head-btns">
+            <button class="ap-hbtn" id="btnSideLeft" title="吸附到 Photoshop 左侧">左</button>
+            <button class="ap-hbtn" id="btnSideRight" title="吸附到 Photoshop 右侧">右</button>
+            <button class="ap-hbtn ap-close" id="btnClose" title="关闭">✕</button>
+        </div>
+    </div>
+    <div class="ap-body">
+        <div class="ap-card">
+            <div class="ap-card-head">
+                <div class="ap-card-title"><span class="ap-step-idx">1</span> 文件夹</div>
+                <span class="af-count is-zero" id="srcCount">原图 0 张</span>
+            </div>
+            <div class="af-folder">
+                <div class="af-field">
+                    <span class="af-field-label">原图文件夹（jpg / jpeg / png / webp / tif / tiff）</span>
+                    <div class="af-path-line">
+                        <div class="ap-path" id="srcPath">未选择</div>
+                        <button class="ap-btn sm" id="btnPickSrc">选择</button>
+                    </div>
+                </div>
+                <div class="af-field">
+                    <span class="af-field-label">输出文件夹（PSD 分层成品）</span>
+                    <div class="af-path-line">
+                        <div class="ap-path" id="outPath">未选择</div>
+                        <button class="ap-btn sm" id="btnPickOut">选择</button>
+                    </div>
+                </div>
+            </div>
+            <div class="af-flags">
+                <label class="ap-check"><input type="checkbox" id="chkRecursive"> 递归子目录</label>
+                <label class="ap-check"><input type="checkbox" id="chkMock"> 本地演示（不调用生图接口）</label>
+                <label class="ap-check"><input type="checkbox" id="chkChain" checked> 盖印链</label>
+            </div>
+        </div>
+
+        <div class="ap-card">
+            <div class="ap-card-head">
+                <div class="ap-card-title"><span class="ap-step-idx">2</span> 工序</div>
+                <div class="ap-card-actions">
+                    <button class="ap-btn sm" id="btnPresetDaily">默认两工序</button>
+                    <button class="ap-btn sm primary" id="btnAddStep">+ 添加工序</button>
+                </div>
+            </div>
+            <div class="ap-hint">按顺序执行；部位规则：face / hair / upper / chest / lower 由识图定框并按画幅比例吸附；top / bottom 仅竖构图，left / center / right 仅横构图；full 为全图。候选首张可见，其余自动隐藏。</div>
+            <div class="af-steps" id="steps"></div>
+        </div>
+
+        <div class="ap-card">
+            <div class="ap-row">
+                <button class="ap-btn primary grow" id="btnRun" style="height:36px;">开始自动修图</button>
+                <button class="ap-btn danger" id="btnStop" disabled>停止</button>
+            </div>
+            <div class="ap-progress"><i id="progressBar"></i></div>
+            <div class="ap-toast" id="toast">就绪（使用插件当前渠道与模型；PSD 通过 Photoshop 建层导出）</div>
+        </div>
+
+        <div class="ap-card" style="flex:1;min-height:140px;">
+            <div class="af-log-head">
+                <div class="ap-card-title"><span class="ap-step-idx">3</span> 运行日志</div>
+                <button class="ap-btn sm ghost" id="btnClearLog">清空日志</button>
+            </div>
+            <div class="ap-log" id="log" style="min-height:100px;max-height:170px;"></div>
+        </div>
+    </div>
+</div>
+<script src="panel-common.js"></script>
+<script>
+(function () {
+    var api = window.AuroraPanelAPI;
+    var $ = function (id) { return document.getElementById(id); };
+    var STORE_KEY = 'aurora_autofix_panel_v1';
+    var defaults = { steps: [], partLabels: {} };
+    var steps = [];
+    var state = { srcDir: '', outDir: '', running: false };
+
+    var PART_OPTIONS = [
+        ['full', '全图'], ['face', '脸部'], ['hair', '头发'], ['upper', '上半身'], ['chest', '胸部'], ['lower', '下半身'],
+        ['top', '竖构图-上'], ['bottom', '竖构图-下'], ['left', '横构图-左'], ['center', '横构图-中'], ['right', '横构图-右'], ['bg', '背景']
+    ];
+
+    function log(msg, level) {
+        var line = document.createElement('div');
+        line.className = 'ap-log-line' + (level ? ' ' + level : '');
+        var t = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+        line.textContent = '[' + t + '] ' + msg;
+        $('log').appendChild(line);
+        $('log').scrollTop = $('log').scrollHeight;
+    }
+    function toast(msg, level) {
+        var el = $('toast');
+        el.className = 'ap-toast' + (level ? ' ' + level : '');
+        el.textContent = msg;
+    }
+    function escapeHtml(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+    function escapeAttr(s) { return escapeHtml(s).replace(/"/g, '&quot;'); }
+
+    function saveStore() {
+        try {
+            localStorage.setItem(STORE_KEY, JSON.stringify({
+                srcDir: state.srcDir, outDir: state.outDir, steps: steps,
+                recursive: $('chkRecursive').checked, mock: $('chkMock').checked, chain: $('chkChain').checked
+            }));
+        } catch (_) {}
+    }
+    function loadStore() {
+        try { return JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); } catch (_) { return null; }
+    }
+
+    function updateCount(count) {
+        var el = $('srcCount');
+        el.textContent = '原图 ' + (count || 0) + ' 张';
+        el.className = 'af-count' + ((count || 0) > 0 ? '' : ' is-zero');
+    }
+    async function refreshCount() {
+        if (!state.srcDir) { updateCount(0); return; }
+        try {
+            var r = await api.autofix.scan(state.srcDir, $('chkRecursive').checked);
+            updateCount(r && r.count || 0);
+        } catch (_) {}
+    }
+
+    function renderSteps() {
+        var box = $('steps');
+        box.innerHTML = '';
+        if (!steps.length) {
+            box.innerHTML = '<div class="ap-empty">还没有工序，点击右上角「+ 添加工序」或「默认两工序」</div>';
+            return;
+        }
+        steps.forEach(function (st, idx) {
+            var el = document.createElement('div');
+            el.className = 'af-step';
+            el.innerHTML =
+                '<div class="af-step-head">' +
+                    '<span class="ap-step-idx">' + (idx + 1) + '</span>' +
+                    '<input class="ap-input ap-step-title" data-k="label" value="' + escapeAttr(st.label || ('工序' + (idx + 1))) + '" placeholder="工序名称">' +
+                    '<button class="af-mini" data-act="up" title="上移"' + (idx === 0 ? ' disabled' : '') + '>↑</button>' +
+                    '<button class="af-mini" data-act="down" title="下移"' + (idx === steps.length - 1 ? ' disabled' : '') + '>↓</button>' +
+                    '<button class="af-mini" data-act="dup" title="复制工序">⧉</button>' +
+                    '<button class="af-mini danger" data-act="del" title="删除工序">删</button>' +
+                '</div>' +
+                '<div class="af-grid">' +
+                    '<div class="ap-field"><span class="ap-field-label">部位</span><select class="ap-select" data-k="part">' +
+                        PART_OPTIONS.map(function (p) { return '<option value="' + p[0] + '"' + (st.part === p[0] ? ' selected' : '') + '>' + p[1] + '</option>'; }).join('') +
+                    '</select></div>' +
+                    '<div class="ap-field"><span class="ap-field-label">候选张数</span><input class="ap-input" type="number" min="1" max="3" data-k="n" value="' + (st.n || 1) + '"></div>' +
+                    '<div class="ap-field"><span class="ap-field-label">分辨率</span><select class="ap-select" data-k="tier">' +
+                        ['1K', '2K', '4K'].map(function (t) { return '<option' + (st.tier === t ? ' selected' : '') + '>' + t + '</option>'; }).join('') +
+                    '</select></div>' +
+                    '<div class="ap-field"><span class="ap-field-label">外扩 %</span><input class="ap-input" type="number" min="0" max="60" data-k="pad" value="' + (st.pad != null ? st.pad : 30) + '"></div>' +
+                '</div>' +
+                '<div class="af-prompt-wrap"><span class="ap-field-label">修图提示词（漏掉的区域保持原样）</span>' +
+                '<textarea class="ap-textarea" data-k="prompt" placeholder="描述这道工序要修什么、保留什么…">' + escapeHtml(st.prompt || '') + '</textarea></div>';
+            el.querySelector('[data-act="del"]').addEventListener('click', function () { steps.splice(idx, 1); renderSteps(); saveStore(); });
+            el.querySelector('[data-act="dup"]').addEventListener('click', function () {
+                var copy = JSON.parse(JSON.stringify(steps[idx]));
+                copy.label = (copy.label || ('工序' + (idx + 1))) + ' 副本';
+                steps.splice(idx + 1, 0, copy); renderSteps(); saveStore();
+            });
+            el.querySelector('[data-act="up"]').addEventListener('click', function () {
+                if (idx <= 0) return;
+                var t = steps[idx - 1]; steps[idx - 1] = steps[idx]; steps[idx] = t; renderSteps(); saveStore();
+            });
+            el.querySelector('[data-act="down"]').addEventListener('click', function () {
+                if (idx >= steps.length - 1) return;
+                var t = steps[idx + 1]; steps[idx + 1] = steps[idx]; steps[idx] = t; renderSteps(); saveStore();
+            });
+            el.querySelectorAll('[data-k]').forEach(function (inp) {
+                function apply() {
+                    var k = inp.getAttribute('data-k');
+                    if (k === 'n' || k === 'pad') steps[idx][k] = Number(inp.value) || 0;
+                    else steps[idx][k] = inp.value;
+                    saveStore();
+                }
+                inp.addEventListener('input', apply);
+                inp.addEventListener('change', apply);
+            });
+            box.appendChild(el);
+        });
+    }
+
+    $('btnPickSrc').addEventListener('click', async function () {
+        var r = await api.autofix.pickDir('src');
+        if (!r || !r.ok) return;
+        state.srcDir = r.dir;
+        $('srcPath').textContent = r.dir; $('srcPath').title = r.dir;
+        await refreshCount();
+        saveStore();
+    });
+    $('btnPickOut').addEventListener('click', async function () {
+        var r = await api.autofix.pickDir('out');
+        if (!r || !r.ok) return;
+        state.outDir = r.dir;
+        $('outPath').textContent = r.dir; $('outPath').title = r.dir;
+        saveStore();
+    });
+    $('chkRecursive').addEventListener('change', function () { refreshCount(); saveStore(); });
+    $('chkMock').addEventListener('change', saveStore);
+    $('chkChain').addEventListener('change', saveStore);
+    $('btnAddStep').addEventListener('click', function () {
+        steps.push({ part: 'full', label: '工序' + (steps.length + 1), prompt: '按专业商业修图标准优化画面，保持主体身份、构图与未提及区域不变，输出自然真实的高清成片。', n: 1, pad: 30, tier: '2K' });
+        renderSteps(); saveStore();
+    });
+    $('btnPresetDaily').addEventListener('click', function () {
+        steps = JSON.parse(JSON.stringify(defaults.steps || []));
+        renderSteps(); saveStore();
+    });
+    $('btnClearLog').addEventListener('click', function () { $('log').innerHTML = ''; });
+
+    function setRunning(b) {
+        state.running = !!b;
+        $('btnRun').disabled = !!b;
+        $('btnStop').disabled = !b;
+        ['btnPickSrc', 'btnPickOut', 'chkRecursive', 'chkMock', 'chkChain', 'btnPresetDaily', 'btnAddStep'].forEach(function (id) { $(id).disabled = !!b; });
+        document.querySelectorAll('#steps input, #steps select, #steps textarea, #steps button').forEach(function (el) { el.disabled = !!b; });
+    }
+
+    $('btnRun').addEventListener('click', async function () {
+        if (state.running) return;
+        if (!state.srcDir) return toast('请先选择原图文件夹', 'err');
+        if (!state.outDir) return toast('请先选择输出文件夹', 'err');
+        if (!steps.length) return toast('请至少添加一道工序', 'err');
+        var invalid = steps.findIndex(function (s) { return !String(s.prompt || '').trim(); });
+        if (invalid >= 0) return toast('第 ' + (invalid + 1) + ' 道工序缺少提示词', 'err');
+        setRunning(true);
+        $('progressBar').style.width = '0%';
+        toast('批次运行中…');
+        saveStore();
+        var recipe = {
+            srcDir: state.srcDir, outDir: state.outDir, format: 'psd', quality: 95,
+            recursive: $('chkRecursive').checked, chain: $('chkChain').checked,
+            steps: steps.map(function (s) { return Object.assign({}, s); }),
+            n: 1, mock: $('chkMock').checked
+        };
+        log('准备执行 ' + steps.length + ' 道工序' + (recipe.mock ? '（本地演示模式，不调用生图接口）' : '（使用插件当前生图渠道）'), 'info');
+        try {
+            var r = await api.autofix.run(recipe);
+            if (r && r.ok === false) {
+                toast('失败：' + (r.error || '未知错误'), 'err');
+                log('批次失败：' + (r.error || '未知错误'), 'err');
+            } else if (r) {
+                toast('完成：成功 ' + (r.done || 0) + ' 张' + (r.fail ? '，失败 ' + r.fail : '') + (r.skip ? '，跳过 ' + r.skip : ''), (r.done ? 'ok' : 'err'));
+                log('批次结束：成功 ' + (r.done || 0) + '，跳过 ' + (r.skip || 0) + '，失败 ' + (r.fail || 0), r.done ? 'ok' : 'err');
+                (r.made || []).forEach(function (f) { log('成品：' + f, 'ok'); });
+                (r.failed || []).slice(0, 20).forEach(function (f) { log('未修成：' + f.file + '（' + f.why + '）', 'err'); });
+                $('progressBar').style.width = '100%';
+            }
+        } catch (err) {
+            var msg = err && err.message ? err.message : String(err);
+            toast('异常：' + msg, 'err'); log('异常：' + msg, 'err');
+        } finally {
+            setRunning(false);
+        }
+    });
+    $('btnStop').addEventListener('click', function () { api.autofix.stop(); log('已发送停止指令', 'err'); });
+
+    api.autofix.onEvent(function (ev) {
+        if (!ev) return;
+        if (ev.type === 'log') log(ev.message, ev.level === 'err' ? 'err' : (ev.level === 'ok' ? 'ok' : ''));
+        else if (ev.type === 'progress' && ev.payload) {
+            var p = ev.payload;
+            if (p.total) $('progressBar').style.width = Math.min(100, Math.round(((p.done || 0) / p.total) * 100)) + '%';
+            if (p.msg) toast(p.msg);
+        }
+    });
+
+    function paintSide(st) {
+        if (!st) return;
+        var side = st.side || st.preferredSide || 'left';
+        $('btnSideLeft').classList.toggle('is-active', side === 'left');
+        $('btnSideRight').classList.toggle('is-active', side === 'right');
+    }
+    $('btnSideLeft').addEventListener('click', async function () { paintSide(await api.popup.setSide('left')); });
+    $('btnSideRight').addEventListener('click', async function () { paintSide(await api.popup.setSide('right')); });
+    $('btnClose').addEventListener('click', function () { api.popup.close(); });
+    api.popup.getState().then(paintSide).catch(function () {});
+    api.popup.onState(paintSide);
+
+    // 初始化：优先恢复上次配置，否则载入默认两工序
+    api.autofix.defaults().then(function (d) {
+        if (d) defaults = d;
+        var saved = loadStore();
+        if (saved && Array.isArray(saved.steps) && saved.steps.length) {
+            steps = saved.steps;
+            state.srcDir = saved.srcDir || '';
+            state.outDir = saved.outDir || '';
+            $('chkRecursive').checked = !!saved.recursive;
+            $('chkMock').checked = !!saved.mock;
+            $('chkChain').checked = saved.chain !== false;
+        } else {
+            steps = JSON.parse(JSON.stringify(defaults.steps || []));
+        }
+        if (state.srcDir) { $('srcPath').textContent = state.srcDir; $('srcPath').title = state.srcDir; refreshCount(); }
+        if (state.outDir) { $('outPath').textContent = state.outDir; $('outPath').title = state.outDir; }
+        renderSteps();
+    }).catch(function () { steps = []; renderSteps(); });
+})();
+</script>
+</body>
+</html>

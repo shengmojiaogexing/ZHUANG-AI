@@ -425,10 +425,10 @@
 
     function Presets() { return root.LuminaPresets; }
 
-    /* 快速页一键存为预设：写入软件内部的「预设整理」，与圆环共用同一套数据 */
+    /* 快速页一键存为预设：仅保存在快速页自己的预设库（不进入「预设整理」与圆环） */
     function saveQuickAsPreset() {
-        if (!root.AuroraAppApi || typeof root.AuroraAppApi.addQuickPreset !== 'function') {
-            toast('当前版本不支持保存预设', true);
+        if (!Presets() || typeof Presets().upsertCustomPreset !== 'function') {
+            toast('当前版本不支持保存快速页预设', true);
             return;
         }
         var finalPrompt = '';
@@ -446,27 +446,29 @@
             return;
         }
         var baseName = '快速';
+        var category = 'other';
         try {
             var p = S.selectedPresetId && Presets() ? Presets().getPresetById(S.selectedPresetId) : null;
             if (p && p.name) baseName = p.name;
+            if (p && p.category) category = p.category;
         } catch (ignore) {}
         var d = new Date();
         var stamp = (d.getMonth() + 1) + '-' + d.getDate() + ' ' +
             String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
         var presetName = baseName + ' · ' + stamp;
-        var added = 0;
         try {
-            added = root.AuroraAppApi.addQuickPreset({
+            Presets().upsertCustomPreset({
                 name: presetName,
-                prompt: finalPrompt,
-                category: '快速 · 收藏'
+                category: category,
+                defaultUserPrompt: finalPrompt,
+                shortDesc: '快速页收藏'
             });
-        } catch (ignore) {}
-        if (added > 0) {
-            toast('已存为预设：' + presetName);
-            log('ok', '已把当前提示词存为预设 · ' + presetName);
-        } else {
-            toast('保存失败，请稍后重试', true);
+            updatePresetCountBadge();
+            if (typeof renderPresetRail === 'function') renderPresetRail();
+            toast('已存为快速页预设：' + presetName);
+            log('ok', '已把当前提示词存为快速页预设 · ' + presetName);
+        } catch (err) {
+            toast('保存失败：' + (err && err.message ? err.message : err), true);
         }
     }
 
@@ -474,42 +476,6 @@
         var badge = $('PresetTotalBadge');
         if (!badge || !Presets()) return;
         badge.textContent = String(Presets().getAllPresets().length);
-    }
-
-    /* 把快速页的 NB3 精修预设并入软件内部的「预设整理」与圆环（同一套数据源） */
-    function exportPresetsToApp() {
-        if (S.presetsExported) return;
-        if (!root.AuroraAppApi || typeof root.AuroraAppApi.importQuickPresets !== 'function') return;
-        if (!Presets()) return;
-        try {
-            var list = Presets().getAllPresets().map(function (p) {
-                var compiled = null;
-                try {
-                    compiled = Presets().compilePrompt({
-                        presetId: p.id,
-                        userPrompt: '',
-                        extraPrompt: '',
-                        hasReferenceImages: false,
-                        settings: settings()
-                    });
-                } catch (ignore) {}
-                var text = (compiled && compiled.ok && compiled.finalPrompt)
-                    ? String(compiled.finalPrompt)
-                    : String(p.defaultUserPrompt || '');
-                if (!text) return null;
-                var catName = (Presets().getCategoryName ? Presets().getCategoryName(p.category) : '') || '精修';
-                return { category: '快速 · ' + catName, name: String(p.name || ''), prompt: text };
-            }).filter(Boolean);
-            if (!list.length) return;
-            if (storageGet(PRESET_SYNC_KEY, '') === '1') {
-                S.presetsExported = true;
-                return;
-            }
-            var added = root.AuroraAppApi.importQuickPresets(list);
-            storageSet(PRESET_SYNC_KEY, '1');
-            S.presetsExported = true;
-            if (added > 0) log('ok', '已将 ' + added + ' 条预设同步到「预设整理」与圆环');
-        } catch (ignore) {}
     }
 
     /* ---------------- 快速页直接导入预设（JSON 文件 / 粘贴） ---------------- */
@@ -1706,18 +1672,6 @@
             renderProgress('正在生成…', ((Date.now() - startedAt) / 1000).toFixed(1) + 's');
         }, 500);
 
-        /* 一开始就在生图区占位，方便切过去看进度 */
-        var pendingId = '';
-        if (root.AuroraAppApi && typeof root.AuroraAppApi.quickStart === 'function') {
-            try {
-                pendingId = root.AuroraAppApi.quickStart({
-                    presetName: presetName,
-                    modelName: (root.MalouData.findModel(model) || {}).name || model,
-                    count: count
-                });
-            } catch (ignore) {}
-        }
-
         try {
             var ctx = await refreshContext(true);
             var selectionDataUrl = '';
@@ -1792,29 +1746,6 @@
                 placed: false
             };
             renderResult();
-            if (root.AuroraAppApi && typeof root.AuroraAppApi.quickFinish === 'function') {
-                root.AuroraAppApi.quickFinish(pendingId, {
-                    presetName: presetName,
-                    images: S.result.images,
-                    modelName: S.result.modelName,
-                    elapsedMs: S.result.elapsed,
-                    documentId: S.result.docId,
-                    bounds: S.result.bounds,
-                    prompt: compiled.finalPrompt,
-                    beforeUrl: S.result.before || ''
-                });
-            } else if (root.AuroraAppApi && typeof root.AuroraAppApi.appendQuickResult === 'function') {
-                root.AuroraAppApi.appendQuickResult({
-                    presetName: presetName,
-                    images: S.result.images,
-                    modelName: S.result.modelName,
-                    elapsedMs: S.result.elapsed,
-                    documentId: S.result.docId,
-                    bounds: S.result.bounds,
-                    prompt: compiled.finalPrompt,
-                    beforeUrl: S.result.before || ''
-                });
-            }
             log('ok', '生成完成 · ' + S.result.images.length + ' 张 · ' + ((S.result.elapsed / 1000).toFixed(1)) + 's');
             // 把实际出图像素报出来，便于判断是中转给的小还是回贴放大导致糊
             var sizeNote = '';
@@ -1840,16 +1771,10 @@
             if (canceled) {
                 toast('已取消生成');
                 log('warn', '用户取消生成');
-                if (root.AuroraAppApi && typeof root.AuroraAppApi.quickFinish === 'function') {
-                    try { root.AuroraAppApi.quickFinish(pendingId, { error: '已取消生成' }); } catch (ignore) {}
-                }
             } else {
                 showGenError('出图未完成', explainGenError(msg));
                 toast('生成失败：' + msg, true);
                 log('err', '生成失败：' + msg);
-                if (root.AuroraAppApi && typeof root.AuroraAppApi.quickFinish === 'function') {
-                    try { root.AuroraAppApi.quickFinish(pendingId, { error: msg }); } catch (ignore) {}
-                }
             }
         } finally {
             clearInterval(timer);
@@ -2646,8 +2571,6 @@
             if (!S.booted) {
                 toast('预设库加载失败，请重新安装完整版本', true);
                 renderIntentPromptArea();
-            } else {
-                exportPresetsToApp();
             }
         });
         refreshContext(true);

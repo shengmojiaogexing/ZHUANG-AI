@@ -425,6 +425,30 @@
             railFlowBtn.addEventListener('click', function () { desk.toggleFlowDrawer(); });
         }
 
+        // 侧栏修图入口（人像精修 / 节点图 / 图层包 / 自动修图 四合一工作台）
+        var panelBindings = [
+            ['btnRailRetouch', 'suite']
+        ];
+        panelBindings.forEach(function (pair) {
+            var btn = document.getElementById(pair[0]);
+            if (btn && typeof desk.togglePanel === 'function') {
+                btn.addEventListener('click', function () { desk.togglePanel(pair[1]); });
+            }
+        });
+        if (typeof desk.getPanelStates === 'function') {
+            function applyPanelState(states) {
+                var map = states || {};
+                panelBindings.forEach(function (pair) {
+                    var btn = document.getElementById(pair[0]);
+                    if (!btn) return;
+                    var st = map[pair[1]];
+                    btn.classList.toggle('is-open', !!(st && st.open));
+                });
+            }
+            desk.getPanelStates().then(applyPanelState).catch(function () {});
+            desk.onPanelState(applyPanelState);
+        }
+
         var deskFlowBtn = document.getElementById('deskFlowBtn');
         if (deskFlowBtn) {
             deskFlowBtn.addEventListener('click', function () { desk.toggleFlowDrawer(); });

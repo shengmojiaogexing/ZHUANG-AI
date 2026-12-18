@@ -10,8 +10,8 @@
 API Key 与历史原图完全留在本地，零构建即改即用，支持 Windows / macOS 双端圆环实时联动。
 
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.1.0-brightgreen)](#模块与组件矩阵)
-[![Photoshop](https://img.shields.io/badge/Photoshop-26.0%2B%20UXP-31A8FF)](#快速开始)
+[![Version](https://img.shields.io/badge/release-6.1.4-brightgreen)](https://github.com/shengmojiaogexing/ZHUANG-AI/releases/tag/v6.1.4)
+[![Photoshop](https://img.shields.io/badge/Photoshop-25.0%2B%20UXP-31A8FF)](#快速开始)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)](#模块与组件矩阵)
 [![ComfyUI](https://img.shields.io/badge/ComfyUI-Local%20%2F%20LAN-orange)](#本地-comfyui-与内置工作流)
 [![WebSocket](https://img.shields.io/badge/Ring%20Bridge-ws%3A%2F%2F127.0.0.1%3A8799-purple)](#系统架构与工作原理)
@@ -28,8 +28,12 @@ API Key 与历史原图完全留在本地，零构建即改即用，支持 Windo
 > [!IMPORTANT]
 > **数据隐私与开源边界**
 > - **零云端后台与零密钥泄露**：所有 API Key、接口地址、偏好设置仅保存在本机（UXP `localStorage` 与用户目录配置文件），本仓库不包含任何 API Key、授权码、云端地址或签名密钥。
-> - **宿主版本要求**：UXP 插件需要 **Adobe Photoshop 26.0 或更高版本**；幻梦圆环为**可选组件**，不启动圆环也能在插件内直接搜索、分类选择与编辑全部预设。
+> - **宿主版本要求**：新版 UXP 插件（`uxp/`）需要 **Adobe Photoshop 25.0 或更高版本**；旧版插件（`plugin/`）需要 26.0+。幻梦圆环为**可选组件**，不启动圆环也能在插件内直接搜索、分类选择与编辑全部预设。
 > - **图片传输说明**：执行云端生图或视觉问答时，选区 / 画布图像会直接发送至你自行配置的 AI 服务商接口（本地 ComfyUI 与本地辉光 / 特效工具除外）。
+
+> [!NOTE]
+> **最新发布：Aurora Studio 桌面端 6.1.4 · PS UXP 插件 5.10.5 · 桥接端 1.2.5**（2026-12-18）
+> 安装包、校验值与更新说明见 [Releases v6.1.4](https://github.com/shengmojiaogexing/ZHUANG-AI/releases/tag/v6.1.4)。桌面端源码位于 `desktop/`，PS UXP 插件 5.10.5 源码位于 `uxp/`（安装步骤见 [`uxp/README.md`](uxp/README.md)），桥接端 1.2.5 源码位于 `bridge/`；旧版 2.1.0 插件源码仍保留在 `plugin/`。macOS 6.1.4 待构建，暂附 6.1.2 DMG / zip。
 
 ---
 
@@ -166,6 +170,8 @@ cd ZHUANG-AI
 ```
 
 ### 2. 安装 Photoshop UXP 插件
+
+> 新版 UXP 插件 5.10.5 请直接按 [`uxp/README.md`](uxp/README.md) 用 UXP Developer Tool 加载 `uxp/manifest.json`；以下为旧版 `plugin/` 2.1.0 的安装方式（保留兼容）。
 
 #### 方式 A：通过 UXP Developer Tool 加载（推荐）
 
@@ -331,13 +337,31 @@ ZHUANG-AI/
 ├── LICENSE-Apache-2.0.txt          # 第三方 Apache-2.0 组件许可证全文
 ├── NOTICE                          # 第三方开源组件署名与修改声明
 ├── docs/                           # 品牌 Logo 与 12 张面板/圆环截图
-├── plugin/                         # ★ Photoshop UXP 面板源码（无构建步骤）
-│   ├── manifest.json               # UXP Manifest v5（要求 Photoshop 26.0+）
-│   ├── index.html / preview.html   # PS 面板入口 / 浏览器演示页入口
-│   ├── styles.css / theme.css / tools.css / wechat.css
+├── desktop/                        # ★ Aurora Studio 桌面端源码（Electron，6.1.4）
+│   ├── main.js / preload.js        # 主进程与预加载脚本
+│   ├── renderer/                   # 桌面主界面 + 人像精修 / 节点图 / 图层包 / 自动修图面板
+│   ├── portrait/                   # 人像精修引擎与本地 ONNX 模型
+│   ├── nodegraph/                  # 节点图编辑器引擎与 PS 算子
+│   ├── autofix/                    # 自动修图上下文与效果
+│   └── scripts/                    # 打包守卫、UI 同步与构建脚本
+├── uxp/                            # ★ 新版 Photoshop UXP 插件源码（Aurora Studio 5.10.5；安装见 uxp/README.md）
+│   ├── manifest.json               # UXP Manifest v6（要求 Photoshop 25.0+）
+│   ├── index.html                  # PS 面板入口
+│   ├── styles.css / theme.css / tools.css / wechat-v5.css
 │   ├── assets/                     # 自包含内联 SVG 品牌徽章与单色标记
+│   ├── js/                         # UI 主流程、预设、圆环桥接、日志、工作流页面与内置工作流
+│   ├── lib/                        # 核心能力模块（多渠道生图、精准回贴、融合校色、ComfyUI、RunningHub 等）
+│   └── win/                        # Windows x64 UXP Addon（TartTone.uxpaddon）
+├── plugin/                         # 旧版 Photoshop UXP 插件源码（ZHUANG-AI 2.1.0，保留兼容；要求 Photoshop 26.0+）
+│   ├── manifest.json               # UXP Manifest v5
+│   ├── index.html / preview.html   # PS 面板入口 / 浏览器演示页入口
 │   ├── js/                         # UI 主流程、预设、圆环桥接、自绘滚动条、日志与内置工作流
 │   └── lib/                        # 核心能力模块（多渠道生图、精准回贴、融合校色、辉光、特效、超分、ComfyUI）
+├── bridge/                         # ★ Photoshop UXP 桥接端源码（1.2.5）
+│   ├── manifest.json / index.html  # 桥接面板清单与入口
+│   ├── bridge.js / bridge.css      # 桥接 UI 与 WebSocket 客户端
+│   ├── lib/                        # 桥接服务（置入、校色、中性灰、人像等）
+│   └── win/x64/                    # Windows x64 桥接 Addon
 └── ring/                           # ★ 幻梦圆环伴侣端（可选，ws://127.0.0.1:8799）
     ├── windows-csharp/             # Windows C# / WPF 轻量重写版（build.ps1 零 SDK 编译）
     ├── macos/                      # macOS Swift 5.9+ / SwiftPM 原生版（scripts/build-app.sh）

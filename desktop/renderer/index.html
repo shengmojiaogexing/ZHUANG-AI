@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Aurora Studio</title>
-    <script>window.AURORA_TUTORIAL = false;</script>
+    <script>window.AURORA_TUTORIAL = true; window.AURORA_BUILD = '20261218-quick-restore';</script>
     <link rel="stylesheet" href="wechat-v5.css">
     <link rel="stylesheet" href="lumina/app.css">
     <link rel="stylesheet" href="desktop.css">
@@ -80,6 +80,10 @@
                         <span class="wx-nav-ico" data-icon="flowDrawer"></span>
                         <span class="wx-nav-txt">Flow</span>
                         <span class="wx-flow-rail-dot" id="railFlowDot"></span>
+                    </div>
+                    <div class="wx-nav-item" id="btnRailRetouch" role="button" tabindex="0" title="修图工作台（人像精修 · 节点图 · 图层包 · 自动修图 四合一）">
+                        <span class="wx-nav-ico" data-icon="sparkle"></span>
+                        <span class="wx-nav-txt">修图</span>
                     </div>
                 </div>
             </div>
@@ -390,7 +394,7 @@
                                             <span id="lqParamViewBtnText">原文</span>
                                         </button>
                                         <button type="button" class="mini-btn is-xs" id="lqImportPresetsBtn" title="从 JSON 文件或粘贴内容导入到快速预设的「自定义」分类">导入预设</button>
-                                        <button type="button" class="mini-btn is-xs" id="lqSavePresetBtn" title="把当前提示词与参数一键存为「预设整理」里的预设">存为预设</button>
+                                        <button type="button" class="mini-btn is-xs" id="lqSavePresetBtn" title="把当前提示词与参数存为快速页自己的预设（不进入圆环）">存为预设</button>
                                         <button type="button" class="mini-btn is-xs is-muted" id="lqClearPrompt" title="清空当前输入内容">清空</button>
                                     </div>
                                 </div>
