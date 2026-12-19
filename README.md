@@ -10,7 +10,7 @@
 API Key 与历史原图完全留在本地，零构建即改即用，支持 Windows / macOS 双端圆环实时联动。
 
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/release-6.1.4-brightgreen)](https://github.com/shengmojiaogexing/ZHUANG-AI/releases/tag/v6.1.4)
+[![Version](https://img.shields.io/badge/release-6.1.5-brightgreen)](https://github.com/shengmojiaogexing/ZHUANG-AI/releases/tag/v6.1.5)
 [![Photoshop](https://img.shields.io/badge/Photoshop-25.0%2B%20UXP-31A8FF)](#快速开始)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)](#模块与组件矩阵)
 [![ComfyUI](https://img.shields.io/badge/ComfyUI-Local%20%2F%20LAN-orange)](#本地-comfyui-与内置工作流)
@@ -27,13 +27,14 @@ API Key 与历史原图完全留在本地，零构建即改即用，支持 Windo
 
 > [!IMPORTANT]
 > **数据隐私与开源边界**
-> - **零云端后台与零密钥泄露**：所有 API Key、接口地址、偏好设置仅保存在本机（UXP `localStorage` 与用户目录配置文件），本仓库不包含任何 API Key、授权码、云端地址或签名密钥。
+> - **零云端后台与零密钥泄露**：所有 API Key、接口地址、偏好设置仅保存在本机（UXP `localStorage` 与用户目录配置文件），本仓库不包含任何 API Key、授权码或签名密钥。
+> - **提示词汇总说明**：Aurora Studio 桌面端 6.1.5 起，每次生成默认把提示词（含模型 / 渠道 / 来源，不含图片与 API Key）上报到项目官网 `zero-ai.cloud` 用于中控台「提示词汇总」整理，可在「设置」中关闭；公告与自动更新同样来自该官网。个人特化版的上传密钥仅内置于个人自用构建，不进入公开仓库与公开安装包。
 > - **宿主版本要求**：新版 UXP 插件（`uxp/`）需要 **Adobe Photoshop 25.0 或更高版本**；旧版插件（`plugin/`）需要 26.0+。幻梦圆环为**可选组件**，不启动圆环也能在插件内直接搜索、分类选择与编辑全部预设。
 > - **图片传输说明**：执行云端生图或视觉问答时，选区 / 画布图像会直接发送至你自行配置的 AI 服务商接口（本地 ComfyUI 与本地辉光 / 特效工具除外）。
 
 > [!NOTE]
-> **最新发布：Aurora Studio 桌面端 6.1.4 · PS UXP 插件 5.10.5 · 桥接端 1.2.5**（2026-12-18）
-> 安装包、校验值与更新说明见 [Releases v6.1.4](https://github.com/shengmojiaogexing/ZHUANG-AI/releases/tag/v6.1.4)。桌面端源码位于 `desktop/`，PS UXP 插件 5.10.5 源码位于 `uxp/`（安装步骤见 [`uxp/README.md`](uxp/README.md)），桥接端 1.2.5 源码位于 `bridge/`；旧版 2.1.0 插件源码仍保留在 `plugin/`。macOS 6.1.4 待构建，暂附 6.1.2 DMG / zip。
+> **最新发布：Aurora Studio 桌面端 6.1.5 · PS UXP 插件 5.10.5 · 桥接端 1.2.6**（2026-12-20）
+> 安装包、校验值与更新说明见 [Releases v6.1.5](https://github.com/shengmojiaogexing/ZHUANG-AI/releases/tag/v6.1.5)。桌面端源码位于 `desktop/`，PS UXP 插件 5.10.5 源码位于 `uxp/`（安装步骤见 [`uxp/README.md`](uxp/README.md)），桥接端 1.2.6 源码位于 `bridge/`；旧版 2.1.0 插件源码仍保留在 `plugin/`。macOS 6.1.5 待构建，暂附 6.1.2 DMG / zip。
 
 ---
 
@@ -337,7 +338,7 @@ ZHUANG-AI/
 ├── LICENSE-Apache-2.0.txt          # 第三方 Apache-2.0 组件许可证全文
 ├── NOTICE                          # 第三方开源组件署名与修改声明
 ├── docs/                           # 品牌 Logo 与 12 张面板/圆环截图
-├── desktop/                        # ★ Aurora Studio 桌面端源码（Electron，6.1.4）
+├── desktop/                        # ★ Aurora Studio 桌面端源码（Electron，6.1.5）
 │   ├── main.js / preload.js        # 主进程与预加载脚本
 │   ├── renderer/                   # 桌面主界面 + 人像精修 / 节点图 / 图层包 / 自动修图面板
 │   ├── portrait/                   # 人像精修引擎与本地 ONNX 模型
@@ -357,7 +358,7 @@ ZHUANG-AI/
 │   ├── index.html / preview.html   # PS 面板入口 / 浏览器演示页入口
 │   ├── js/                         # UI 主流程、预设、圆环桥接、自绘滚动条、日志与内置工作流
 │   └── lib/                        # 核心能力模块（多渠道生图、精准回贴、融合校色、辉光、特效、超分、ComfyUI）
-├── bridge/                         # ★ Photoshop UXP 桥接端源码（1.2.5）
+├── bridge/                         # ★ Photoshop UXP 桥接端源码（1.2.6）
 │   ├── manifest.json / index.html  # 桥接面板清单与入口
 │   ├── bridge.js / bridge.css      # 桥接 UI 与 WebSocket 客户端
 │   ├── lib/                        # 桥接服务（置入、校色、中性灰、人像等）

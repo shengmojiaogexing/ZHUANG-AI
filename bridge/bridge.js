@@ -5,7 +5,7 @@
 (function (root) {
     'use strict';
 
-    var BRIDGE_VERSION = '1.2.5';
+    var BRIDGE_VERSION = '1.2.6';
     var BRIDGE_TOKEN = 'aurora-bridge-v1-local';
     var ENDPOINT = 'ws://127.0.0.1:19876';
     var RETRY_MIN = 1200;
@@ -234,6 +234,12 @@
                 }
                 var noteTxt = notes.length ? (' · ' + notes.join(' · ')) : '';
                 pushLog('精确回贴完成' + noteTxt + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + 's)', (cm && cm.requested && !cm.applied) ? 'err' : 'ok');
+                var placedLayerIdOut = null;
+                try {
+                    var rawLayerId = (placeRes && placeRes.layer && typeof root.HuanmengPS.layerIdOf === 'function')
+                        ? root.HuanmengPS.layerIdOf(placeRes.layer) : NaN;
+                    if (isFinite(rawLayerId) && rawLayerId > 0) placedLayerIdOut = rawLayerId;
+                } catch (ignoreLayerId) {}
                 result = {
                     ok: true,
                     mode: placeRes && placeRes.mode ? placeRes.mode : 'placed',
@@ -245,8 +251,28 @@
                     grouped: !!(placeRes && placeRes.grouped),
                     groupId: placeRes && placeRes.groupId ? placeRes.groupId : null,
                     groupName: placeRes && placeRes.groupName ? placeRes.groupName : '',
+                    layerId: placedLayerIdOut,
+                    targetRect: placeRes && placeRes.targetRect ? placeRes.targetRect : null,
                     colorMatch: cm
                 };
+            } else if (method === 'removeLayer') {
+                if (!root.HuanmengPS || !root.HuanmengPS.isAvailable()) {
+                    result = { ok: false, removed: false, error: 'Photoshop 暂不可用' };
+                } else {
+                    var rmDocId = Number(p.documentId) || 0;
+                    var rmDoc = rmDocId > 0 ? root.HuanmengPS.getDocumentById(rmDocId) : root.HuanmengPS.getActiveDocument();
+                    var rmLayerId = Number(p.layerId) || 0;
+                    var rmLayer = (rmDoc && rmLayerId > 0 && typeof root.HuanmengPS.findLayerById === 'function')
+                        ? root.HuanmengPS.findLayerById(rmDoc, rmLayerId) : null;
+                    if (!rmLayer) {
+                        result = { ok: true, removed: false };
+                    } else {
+                        await root.HuanmengPS.runInModal(async function () {
+                            await rmLayer.delete();
+                        }, '移除修图工作台回贴图层');
+                        result = { ok: true, removed: true };
+                    }
+                }
             } else if (method === 'importLayerPack') {
                 if (!root.HuanmengPS || !root.HuanmengPS.isAvailable()) {
                     throw new Error('Photoshop 暂不可用，无法导入图层包');

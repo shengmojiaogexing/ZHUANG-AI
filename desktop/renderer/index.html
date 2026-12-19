@@ -126,6 +126,11 @@
                     </div>
                 </div>
                 <div class="wx-topbar-right">
+                    <div class="wx-personal-pill hidden" id="personalGalleryBtn" role="button" tabindex="0" title="截取当前 PS 选区并上传到服务器作品图库（个人特化版）">传作品库</div>
+                    <div class="wx-update-pill hidden" id="appUpdatePill" role="button" tabindex="0" title="发现新版本，点击查看更新详情">
+                        <span class="wx-dot is-green"></span>
+                        <span id="appUpdatePillText">更新</span>
+                    </div>
                     <div class="wx-tasks-pill hidden" id="runningTasksPill" role="button" tabindex="0" title="当前并发运行中的生图任务">
                         <span class="wx-dot is-green"></span>
                         <span id="runningTasksText">运行中 0</span>
@@ -140,6 +145,19 @@
                     </div>
                 </div>
             </header>
+
+            <!-- 服务器公告条（启动时自动从 zero-ai.cloud 拉取） -->
+            <div class="wx-announce-bar hidden" id="announceBar" role="status">
+                <span class="wx-announce-tag" id="announceTag">公告</span>
+                <div class="wx-announce-main" id="announceMain" role="button" tabindex="0" title="点击查看完整公告与更新说明">
+                    <div class="wx-announce-title" id="announceTitle"></div>
+                    <div class="wx-announce-text" id="announceText"></div>
+                </div>
+                <div class="wx-announce-actions">
+                    <span class="wx-announce-btn hidden" id="announceUpdateBtn" role="button" tabindex="0">更新</span>
+                    <span class="wx-announce-close" id="announceClose" role="button" tabindex="0" title="关闭公告">×</span>
+                </div>
+            </div>
 
             <!-- 顶部模型快捷切换浮层（支持生图 & 对话） -->
             <div class="wx-popover wx-model-popover hidden" id="modelPopover"></div>

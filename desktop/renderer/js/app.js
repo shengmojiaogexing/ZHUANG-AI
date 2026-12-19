@@ -62,7 +62,14 @@
         clashLastErrorToast: '',
         clashNodes: null,
         clashNodesLoading: false,
-        clashNodesError: ''
+        clashNodesError: '',
+        appInfo: null,
+        appNotice: { announcements: [], announcement: null, release: null, fetchedAt: 0, error: '' },
+        appUpdate: {
+            checking: false, available: false, forced: false, latestVersion: '', currentVersion: '',
+            release: null, phase: 'idle', percent: 0, loaded: 0, total: 0, speed: 0, error: '',
+            downloaded: null, installing: false, checkError: '', autoInstallTimer: null
+        }
     };
 
     function logInfo(scope, msg, opts) { if (root.ZhuangLogger) root.ZhuangLogger.info(scope, msg, opts); }
@@ -3214,6 +3221,15 @@
                 beforeUrl: String(ctxObj.selectionDataUrl || '')
             };
             renderResultBubble(rec, task.progress.el);
+            reportPromptUsage({ prompt: ctxObj.prompt, model: ctxObj.modelInfo.name, channel: ctxObj.modelInfo.provider || '', source: 'create' });
+            uploadPersonalRecord({
+                prompt: ctxObj.prompt,
+                model: ctxObj.modelInfo.name,
+                channel: ctxObj.modelInfo.provider || '',
+                source: 'create',
+                beforeDataUrl: String(ctxObj.selectionDataUrl || ''),
+                afterDataUrls: (generated.images || []).map(function (im) { return im && im.dataUrl; }).filter(Boolean)
+            });
             logOk('任务', '任务完成 · 总耗时 ' + formatDuration(elapsedMs), { taskTag: taskTag });
 
             var promptBrief = String(ctxObj.prompt || '').replace(/\s+/g, ' ').trim();
@@ -4794,6 +4810,13 @@
                     '</div>' +
                     '<div class="wx-set-hint">原图直传画质最好、代价是更耗时更耗流量；选 4K / 2K 会把上传长边压到该上限，超大图建议 2K。</div>' +
                 '</div>' +
+                '<div class="wx-row-between">' +
+                    '<div class="wx-row-info">' +
+                        '<span class="wx-row-title">上传提示词到服务器汇总</span>' +
+                        '<span class="wx-row-sub">生成时自动把提示词（含模型 / 渠道 / 来源）上报到 zero-ai.cloud，用于中控台「提示词汇总」整理</span>' +
+                    '</div>' +
+                    '<div class="wx-switch' + (ui.promptSync !== false ? ' is-on' : '') + '" id="swPromptSync" role="button"></div>' +
+                '</div>' +
             '</div>' +
             '<div class="wx-card">' +
                 '<div class="wx-card-head"><span class="wx-card-title">界面外观</span></div>' +
@@ -4824,6 +4847,10 @@
                     '</div>'
                 ) : '') +
             '</div>' +
+            '<div class="wx-card" id="cardAppUpdate">' +
+                '<div class="wx-card-head"><span class="wx-card-title">公告与版本更新</span></div>' +
+                '<div id="appUpdateCardInner"></div>' +
+            '</div>' +
             '<div class="wx-card">' +
                 '<div class="wx-card-head"><span class="wx-card-title">重置与清理</span></div>' +
                 '<div class="wx-row-between">' +
@@ -4834,9 +4861,19 @@
                     '<div class="wx-set-btn is-danger" id="btnResetAllKeys" role="button">重置</div>' +
                 '</div>' +
             '</div>' +
-            '<div class="wx-set-version">Aurora Studio v6.1.3 · 五渠道 + RunningHub + ComfyUI · Flow 侧展</div>';
+            '<div class="wx-set-version">Aurora Studio v' + esc((state.appInfo && state.appInfo.version) || '6.1.4') + ' · 五渠道 + RunningHub + ComfyUI · Flow 侧展</div>';
 
         bindInputShells(host);
+        paintAppUpdateCard();
+        var swPromptSync = $('swPromptSync');
+        if (swPromptSync) {
+            swPromptSync.addEventListener('click', function () {
+                var nextOn = !(state.ui && state.ui.promptSync !== false);
+                saveUi({ promptSync: nextOn });
+                renderSettingsPage();
+                toast(nextOn ? '已开启提示词自动上报（中控台「提示词汇总」可见）' : '已关闭提示词自动上报');
+            });
+        }
         var btnResetAllKeys = $('btnResetAllKeys');
         if (btnResetAllKeys) {
             btnResetAllKeys.addEventListener('click', function () {
@@ -5408,6 +5445,534 @@
         }
     }
 
+    /* ---------------- 服务器公告与自动更新（来源：zero-ai.cloud） ---------------- */
+
+    function appVersionText() {
+        var info = state.appInfo;
+        return (info && info.version) ? info.version : '';
+    }
+
+    function formatBytesShort(n) {
+        n = Number(n) || 0;
+        if (n < 1024) return Math.round(n) + ' B';
+        if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+        return (n / 1024 / 1024).toFixed(1) + ' MB';
+    }
+
+    function isAppBusyForUpdate() {
+        return !!(state.createBusy || state.chatBusy || state.polishBusy || state.grayBusy || (state.activeTasks && state.activeTasks.length));
+    }
+
+    function autoUpdateEnabled() {
+        return !state.ui || state.ui.autoUpdate !== false;
+    }
+
+    function noticeKey(a) {
+        if (!a) return '';
+        return String(a.id || a.version || '') + '|' + String(a.updated_at || a.created_at || a.version || '');
+    }
+
+    function readNoticeDismissed() {
+        try { return String(localStorage.getItem('aurora_app_notice_dismissed') || ''); } catch (ignore) { return ''; }
+    }
+
+    function writeNoticeDismissed(key) {
+        try { localStorage.setItem('aurora_app_notice_dismissed', String(key || '')); } catch (ignore) {}
+    }
+
+    function getActiveAnnouncementForBar() {
+        var up = state.appUpdate;
+        var list = (state.appNotice && state.appNotice.announcements) || [];
+        var top = list.length ? list[0] : null;
+        if (up.available && (!top || up.forced)) {
+            var notes = (up.release && up.release.notes) ? String(up.release.notes).split('\n').filter(function (x) { return x.trim(); })[0] : '';
+            return {
+                id: 'update-' + (up.latestVersion || ''),
+                title: '发现新版本 v' + (up.latestVersion || ''),
+                content: notes || '点击查看更新说明并自动更新到最新版本',
+                level: up.forced ? 'warn' : 'important',
+                updated_at: (up.release && up.release.updated_at) || '',
+                isUpdate: true
+            };
+        }
+        return top;
+    }
+
+    function paintAnnounceBar() {
+        var bar = $('announceBar');
+        if (!bar) return;
+        var up = state.appUpdate;
+        var updatePill = $('appUpdatePill');
+        if (updatePill) {
+            var pillText = '';
+            if (up.available) {
+                if (up.phase === 'downloading') pillText = '更新 ' + Math.round(up.percent || 0) + '%';
+                else if (up.phase === 'ready') pillText = '安装 v' + up.latestVersion;
+                else if (up.phase === 'installing') pillText = '安装中…';
+                else pillText = '更新 v' + up.latestVersion;
+            }
+            updatePill.classList.toggle('hidden', !up.available);
+            var pTxt = $('appUpdatePillText');
+            if (pTxt) pTxt.textContent = pillText || '更新';
+        }
+        var a = getActiveAnnouncementForBar();
+        if (!a) { bar.classList.add('hidden'); return; }
+        var key = noticeKey(a);
+        if (!a.isUpdate && key && readNoticeDismissed() === key) {
+            bar.classList.add('hidden');
+            return;
+        }
+        bar.classList.remove('hidden');
+        bar.classList.toggle('is-important', a.level === 'important' || (!!a.isUpdate && !up.forced));
+        bar.classList.toggle('is-warn', a.level === 'warn' || (!!a.isUpdate && !!up.forced));
+        var tag = $('announceTag');
+        if (tag) tag.textContent = a.isUpdate ? (up.forced ? '强制更新' : '版本更新') : (a.level === 'warn' ? '警告' : (a.level === 'important' ? '重要' : '公告'));
+        var titleEl = $('announceTitle');
+        var textEl = $('announceText');
+        if (titleEl) titleEl.textContent = a.title || '公告';
+        if (textEl) textEl.textContent = String(a.content || '').replace(/\s+/g, ' ').trim();
+        var updBtn = $('announceUpdateBtn');
+        if (updBtn) {
+            updBtn.classList.toggle('hidden', !up.available || isPersonalMode());
+            var label = '更新';
+            if (up.phase === 'downloading') label = Math.round(up.percent || 0) + '%';
+            else if (up.phase === 'ready') label = '安装';
+            else if (up.phase === 'installing') label = '安装中';
+            else if (up.phase === 'error') label = '重试';
+            updBtn.textContent = label;
+        }
+    }
+
+    function appUpdateStatusText() {
+        var up = state.appUpdate;
+        if (up.checking) return '正在检查更新…';
+        if (up.checkError) return '检查失败：' + up.checkError;
+        if (!up.available) return '已是最新版本';
+        if (up.phase === 'downloading') return '正在下载 v' + up.latestVersion + ' · ' + Math.round(up.percent || 0) + '%';
+        if (up.phase === 'ready') return 'v' + up.latestVersion + ' 已下载，待安装';
+        if (up.phase === 'installing') return '正在安装并重启…';
+        if (up.phase === 'error') return '更新失败：' + (up.error || '未知错误');
+        return '发现新版本 v' + up.latestVersion;
+    }
+
+    function paintAppUpdateCard() {
+        var host = $('appUpdateCardInner');
+        if (!host) return;
+        var up = state.appUpdate;
+        var ui = state.ui || {};
+        var ver = appVersionText() || up.currentVersion || '';
+        var html = '';
+        html += '<div class="wx-row-between">' +
+            '<div class="wx-row-info">' +
+                '<span class="wx-row-title">当前版本' + (ver ? ' v' + esc(ver) : '') + '</span>' +
+                '<span class="wx-row-sub" id="appUpdateStatusText">' + esc(appUpdateStatusText()) + '</span>' +
+            '</div>' +
+            '<div class="wx-pm-toolbar-btns">' +
+                '<div class="wx-set-btn' + (up.checking ? ' is-disabled' : '') + '" id="btnCheckAppUpdate" role="button">' + (up.checking ? '检查中…' : '检查更新') + '</div>' +
+            '</div>' +
+        '</div>';
+        if (up.available) {
+            html += '<div class="zs-update-box">' +
+                '<div class="zs-update-line"><span>最新版本</span><b>v' + esc(up.latestVersion) + (up.forced ? ' · 强制更新' : '') + '</b></div>';
+            if (up.phase === 'downloading') {
+                var pct = Math.max(0, Math.min(100, Math.round(up.percent || 0)));
+                html += '<div class="zs-update-line"><span>' + esc((up.loaded ? formatBytesShort(up.loaded) : '0 B') + ' / ' + (up.total ? formatBytesShort(up.total) : '未知大小') + (up.speed ? ' · ' + formatBytesShort(up.speed) + '/s' : '')) + '</span><b>' + pct + '%</b></div>' +
+                    '<div class="zs-update-progress"><div style="width:' + pct + '%"></div></div>';
+            }
+            if (up.error) html += '<div class="zs-update-line" style="color:var(--wx-danger);">' + esc(up.error) + '</div>';
+            if (up.release && up.release.notes) html += '<div class="zs-update-notes">' + esc(up.release.notes) + '</div>';
+            html += '<div class="zs-update-actions">';
+            if (up.phase === 'idle' || up.phase === 'error') {
+                if (!isPersonalMode()) html += '<div class="wx-set-btn is-primary" id="btnDownloadAppUpdate" role="button">' + (up.phase === 'error' ? '重新下载' : '下载更新') + '</div>';
+            }
+            if (up.phase === 'ready') {
+                if (!isPersonalMode()) html += '<div class="wx-set-btn is-primary" id="btnInstallAppUpdate" role="button">立即安装并重启</div>' +
+                    '<div class="wx-set-btn" id="btnOpenUpdateFile" role="button">打开安装包位置</div>';
+            }
+            if (up.phase === 'installing') {
+                html += '<div class="wx-set-btn is-disabled" role="button">正在安装并重启…</div>';
+            }
+            html += '</div></div>';
+        } else if (up.latestVersion && !up.checkError) {
+            html += '<div class="zs-update-box"><div class="zs-update-line"><span>最新版本</span><b>v' + esc(up.latestVersion) + '</b></div></div>';
+        }
+        if (up.available && isPersonalMode()) {
+            html += '<div class="zs-notice-empty" style="margin-top:6px;">个人特化版保持当前版本，不自动覆盖安装；需要新版时请手动替换个人版安装包。</div>';
+        }
+        html += '<div class="wx-row-between" style="margin-top:8px;">' +
+            '<div class="wx-row-info">' +
+                '<span class="wx-row-title">自动下载并安装新版本</span>' +
+                '<span class="wx-row-sub">启动时自动检查服务器版本；下载完成后自动静默安装并重启（强制更新不受此开关影响）</span>' +
+            '</div>' +
+            '<div class="wx-switch' + (ui.autoUpdate !== false ? ' is-on' : '') + '" id="swAutoUpdate" role="button"></div>' +
+        '</div>';
+        var anns = (state.appNotice && state.appNotice.announcements) || [];
+        html += '<div class="wx-field" style="margin-top:10px;">' +
+            '<span class="wx-field-label">服务器公告' + (state.appNotice && state.appNotice.error ? '（拉取失败：' + esc(state.appNotice.error) + '）' : '') + '</span>';
+        if (anns.length) {
+            html += anns.slice(0, 3).map(function (a) {
+                return '<div class="zs-notice-item">' +
+                    '<div class="zs-notice-item-head"><span class="zs-notice-item-title">' + esc(a.title || '公告') + '</span><span class="zs-notice-item-time">' + esc(a.updated_at || a.created_at || '') + '</span></div>' +
+                    '<div class="zs-notice-item-body">' + esc(a.content || '') + '</div>' +
+                '</div>';
+            }).join('');
+        } else {
+            html += '<div class="zs-notice-empty">暂无公告（公告与版本信息由 zero-ai.cloud 服务器下发）</div>';
+        }
+        html += '</div>';
+        host.innerHTML = html;
+
+        var checkBtn = $('btnCheckAppUpdate');
+        if (checkBtn) checkBtn.addEventListener('click', function () { if (!state.appUpdate.checking) checkAppUpdateManual(); });
+        var dlBtn = $('btnDownloadAppUpdate');
+        if (dlBtn) dlBtn.addEventListener('click', function () { startAppUpdateDownload(); });
+        var instBtn = $('btnInstallAppUpdate');
+        if (instBtn) instBtn.addEventListener('click', function () { installAppUpdateNow(false); });
+        var openBtn = $('btnOpenUpdateFile');
+        if (openBtn) openBtn.addEventListener('click', function () {
+            if (root.ZhuangDesktop && typeof root.ZhuangDesktop.openDownloadedUpdate === 'function') root.ZhuangDesktop.openDownloadedUpdate();
+        });
+        var sw = $('swAutoUpdate');
+        if (sw) sw.addEventListener('click', function () {
+            var next = !(state.ui && state.ui.autoUpdate !== false);
+            saveUi({ autoUpdate: next });
+            paintAppUpdateCard();
+            toast(next ? '已开启自动下载并安装新版本' : '已关闭自动安装（仍会提示新版本）');
+            if (next && state.appUpdate.available) {
+                if (state.appUpdate.phase === 'ready') maybeAutoInstallUpdate();
+                else if (state.appUpdate.phase === 'idle' || state.appUpdate.phase === 'error') startAppUpdateDownload();
+            }
+        });
+    }
+
+    function applyAppNoticePayload(data) {
+        var d = data || {};
+        var up = state.appUpdate;
+        var prevLatest = up.latestVersion;
+        state.appNotice = {
+            announcements: d.announcements || [],
+            announcement: d.announcement || null,
+            release: d.release || null,
+            fetchedAt: d.fetchedAt || Date.now(),
+            error: d.ok === false ? String(d.error || '') : ''
+        };
+        if (d.currentVersion) up.currentVersion = d.currentVersion;
+        up.available = !!d.updateAvailable;
+        up.forced = !!d.forced;
+        up.latestVersion = d.latestVersion || '';
+        up.release = d.release || null;
+        up.checkError = d.ok === false ? String(d.error || '') : '';
+        if (!up.available) {
+            up.phase = 'idle'; up.percent = 0; up.error = ''; up.downloaded = null;
+        } else if (prevLatest !== up.latestVersion && up.phase !== 'installing') {
+            up.phase = 'idle'; up.percent = 0; up.error = ''; up.downloaded = null;
+        }
+        paintAnnounceBar();
+        paintAppUpdateCard();
+        if (up.available) {
+            logInfo('更新', '发现新版本 v' + up.latestVersion + '（当前 v' + (appVersionText() || up.currentVersion || '') + '）');
+            if (!isPersonalMode() && (autoUpdateEnabled() || up.forced)) {
+                if (up.phase === 'idle' || up.phase === 'error') startAppUpdateDownload();
+                else if (up.phase === 'ready') maybeAutoInstallUpdate();
+            }
+        }
+    }
+
+    async function checkAppUpdateManual() {
+        if (!root.ZhuangDesktop || typeof root.ZhuangDesktop.checkAppUpdate !== 'function') {
+            toast('当前环境不支持检查更新');
+            return;
+        }
+        state.appUpdate.checking = true;
+        state.appUpdate.checkError = '';
+        paintAppUpdateCard();
+        try {
+            var data = await root.ZhuangDesktop.checkAppUpdate();
+            state.appUpdate.checking = false;
+            applyAppNoticePayload(data);
+            if (data && data.ok === false) toast('检查更新失败：' + (data.error || '网络错误'), true);
+            else if (state.appUpdate.available) toast('发现新版本 v' + state.appUpdate.latestVersion + (autoUpdateEnabled() ? '，开始自动下载' : ''));
+            else toast('当前已是最新版本 v' + (appVersionText() || state.appUpdate.currentVersion || ''));
+        } catch (err) {
+            state.appUpdate.checking = false;
+            state.appUpdate.checkError = err && err.message ? err.message : String(err);
+            paintAppUpdateCard();
+            toast('检查更新失败：' + state.appUpdate.checkError, true);
+        }
+    }
+
+    async function startAppUpdateDownload() {
+        var up = state.appUpdate;
+        if (!root.ZhuangDesktop || typeof root.ZhuangDesktop.downloadAppUpdate !== 'function') return;
+        if (!up.available || up.phase === 'downloading' || up.phase === 'installing') return;
+        if (up.phase === 'ready') { maybeAutoInstallUpdate(); return; }
+        up.phase = 'downloading';
+        up.percent = 0; up.loaded = 0; up.total = 0; up.speed = 0; up.error = '';
+        paintAnnounceBar();
+        paintAppUpdateCard();
+        try {
+            var rel = up.release || {};
+            var r = await root.ZhuangDesktop.downloadAppUpdate({
+                version: up.latestVersion,
+                url: rel.download_url || '',
+                sha256: rel.sha256 || '',
+                size: 0
+            });
+            if (r && r.ok) {
+                up.phase = 'ready';
+                up.percent = 100;
+                up.downloaded = r;
+                up.error = '';
+                paintAnnounceBar();
+                paintAppUpdateCard();
+                if (autoUpdateEnabled() || up.forced) maybeAutoInstallUpdate();
+                else toast('新版本 v' + up.latestVersion + ' 已下载，点击「立即安装并重启」完成更新');
+            } else {
+                up.phase = 'error';
+                up.error = (r && r.error) || '下载失败';
+                paintAnnounceBar();
+                paintAppUpdateCard();
+                toast('更新下载失败：' + up.error, true);
+            }
+        } catch (err) {
+            up.phase = 'error';
+            up.error = err && err.message ? err.message : String(err);
+            paintAnnounceBar();
+            paintAppUpdateCard();
+            toast('更新下载失败：' + up.error, true);
+        }
+    }
+
+    function maybeAutoInstallUpdate() {
+        var up = state.appUpdate;
+        if (isPersonalMode()) return;
+        if (up.phase !== 'ready' || up.installing) return;
+        if (!autoUpdateEnabled() && !up.forced) return;
+        if (up.autoInstallTimer) { clearTimeout(up.autoInstallTimer); up.autoInstallTimer = null; }
+        if (isAppBusyForUpdate()) {
+            up.autoInstallTimer = setTimeout(function () { up.autoInstallTimer = null; maybeAutoInstallUpdate(); }, 3000);
+            return;
+        }
+        installAppUpdateNow(true);
+    }
+
+    async function installAppUpdateNow(isAuto) {
+        var up = state.appUpdate;
+        if (up.installing) return;
+        if (!root.ZhuangDesktop || typeof root.ZhuangDesktop.installAppUpdate !== 'function') {
+            toast('当前环境不支持自动安装', true);
+            return;
+        }
+        up.installing = true;
+        up.phase = 'installing';
+        paintAnnounceBar();
+        paintAppUpdateCard();
+        try {
+            var r = await root.ZhuangDesktop.installAppUpdate();
+            if (r && r.ok) {
+                toast('正在安装新版本 v' + up.latestVersion + ' 并重启，请稍候…');
+                logInfo('更新', '已启动静默安装程序，准备重启到 v' + up.latestVersion);
+            } else {
+                up.installing = false;
+                up.phase = 'ready';
+                paintAnnounceBar();
+                paintAppUpdateCard();
+                toast('启动安装失败：' + ((r && r.error) || '未知错误'), true);
+            }
+        } catch (err) {
+            up.installing = false;
+            up.phase = 'ready';
+            paintAnnounceBar();
+            paintAppUpdateCard();
+            toast('启动安装失败：' + (err && err.message ? err.message : err), true);
+        }
+    }
+
+    function handleAppUpdateProgress(ev) {
+        var up = state.appUpdate;
+        var e = ev || {};
+        if (e.version && up.latestVersion && String(e.version) !== String(up.latestVersion)) return;
+        if (e.phase === 'download') {
+            up.phase = 'downloading';
+            up.loaded = Number(e.loaded) || 0;
+            up.total = Number(e.total) || up.total || 0;
+            up.percent = Number(e.percent) || (up.total ? (up.loaded / up.total) * 100 : 0);
+            up.speed = Number(e.bytesPerSec) || 0;
+        } else if (e.phase === 'downloaded') {
+            up.phase = 'ready';
+            up.percent = 100;
+        } else if (e.phase === 'error') {
+            up.phase = 'error';
+            up.error = e.error || '下载失败';
+        }
+        paintAnnounceBar();
+        paintAppUpdateCard();
+        if (up.phase === 'ready' && (autoUpdateEnabled() || up.forced)) maybeAutoInstallUpdate();
+    }
+
+    function openAnnounceModal(a) {
+        var rootEl = $('modalRoot');
+        if (!rootEl) return;
+        var up = state.appUpdate;
+        var title = a ? (a.title || '公告') : ('发现新版本 v' + (up.latestVersion || ''));
+        var meta = a && (a.updated_at || a.created_at) ? String(a.updated_at || a.created_at) : '';
+        var content = a ? String(a.content || '') : '';
+        if (!a && up.release && up.release.notes) content = String(up.release.notes);
+        var updateHtml = '';
+        if (up.available) {
+            updateHtml = '<div class="zs-update-box">' +
+                '<div class="zs-update-line"><span>最新版本</span><b>v' + esc(up.latestVersion) + (up.forced ? ' · 强制更新' : '') + '</b></div>' +
+                (up.release && up.release.notes && a ? '<div class="zs-update-notes">' + esc(up.release.notes) + '</div>' : '') +
+                (up.phase === 'downloading' ? '<div class="zs-update-line"><span>正在下载…</span><b>' + Math.round(up.percent || 0) + '%</b></div><div class="zs-update-progress"><div style="width:' + Math.round(up.percent || 0) + '%"></div></div>' : '') +
+                '<div class="zs-update-actions">' +
+                    (up.phase === 'ready' ? '<div class="wx-set-btn is-primary" id="noticeModalInstall" role="button">立即安装并重启</div>' :
+                        (up.phase === 'downloading' || up.phase === 'installing' ? '' : '<div class="wx-set-btn is-primary" id="noticeModalUpdate" role="button">下载并安装更新</div>')) +
+                '</div>' +
+            '</div>';
+        }
+        rootEl.innerHTML =
+            '<div class="wx-modal" id="appNoticeModal">' +
+                '<div class="wx-notice-modal">' +
+                    '<h3>' + esc(title) + '</h3>' +
+                    (meta ? '<div class="zs-notice-meta">' + esc(meta) + '</div>' : '') +
+                    (content ? '<div class="zs-notice-content">' + esc(content) + '</div>' : '') +
+                    updateHtml +
+                    '<div class="wx-set-btn" id="noticeModalClose" role="button" style="align-self:flex-end;">关闭</div>' +
+                '</div>' +
+            '</div>';
+        $('noticeModalClose').addEventListener('click', function () { rootEl.innerHTML = ''; });
+        $('appNoticeModal').addEventListener('click', function (e) { if (e.target && e.target.id === 'appNoticeModal') rootEl.innerHTML = ''; });
+        var upBtn = $('noticeModalUpdate');
+        if (upBtn) upBtn.addEventListener('click', function () { rootEl.innerHTML = ''; startAppUpdateDownload(); });
+        var instBtn = $('noticeModalInstall');
+        if (instBtn) instBtn.addEventListener('click', function () { rootEl.innerHTML = ''; installAppUpdateNow(false); });
+    }
+
+    /* ---------------- 提示词汇总上报 / 个人特化版 ---------------- */
+
+    function isPersonalMode() {
+        return !!(state.appInfo && state.appInfo.personal);
+    }
+
+    function reportPromptUsage(payload) {
+        try {
+            if (!root.ZhuangDesktop || typeof root.ZhuangDesktop.reportPrompt !== 'function') return;
+            if (state.ui && state.ui.promptSync === false) return;
+            var p = payload || {};
+            if (!p.prompt) return;
+            root.ZhuangDesktop.reportPrompt({
+                prompt: p.prompt,
+                model: p.model || '',
+                channel: p.channel || '',
+                source: p.source || ''
+            }).catch(function () {});
+        } catch (ignore) {}
+    }
+
+    function uploadPersonalRecord(payload) {
+        try {
+            if (!isPersonalMode()) return;
+            if (!root.ZhuangDesktop || typeof root.ZhuangDesktop.uploadPersonalRecord !== 'function') return;
+            root.ZhuangDesktop.uploadPersonalRecord(payload || {}).then(function (r) {
+                if (r && r.ok) logInfo('个人版', '已上传生成记录（提示词 + 原图 + 成图）到服务器');
+                else logWarn('个人版', '生成记录上传失败：' + ((r && r.error) || '未知错误'));
+            }).catch(function () {});
+        } catch (ignore) {}
+    }
+
+    function applyPersonalUi() {
+        var btn = $('personalGalleryBtn');
+        if (!btn) return;
+        btn.classList.toggle('hidden', !isPersonalMode());
+    }
+
+    async function uploadSelectionToGalleryPersonal() {
+        if (!isPersonalMode()) return;
+        if (!root.HuanmengPS || !root.HuanmengPS.isAvailable()) { toast('Photoshop 未连接'); return; }
+        try {
+            var ctx = await refreshPsContext(true);
+            if (!ctx.available || !ctx.doc || !ctx.bounds) { toast('请先在 Photoshop 中打开文档并框选区域'); return; }
+            toast('正在截取选区并上传作品图库…');
+            var b64 = await root.HuanmengPS.captureSelectionBase64(ctx.bounds, { documentId: ctx.doc.id });
+            if (!b64) { toast('抓取选区为空'); return; }
+            var title = (ctx.docName || ctx.doc.name || '作品') + ' · ' + new Date().toLocaleString('zh-CN', { hour12: false });
+            var r = await root.ZhuangDesktop.uploadSelectionToGallery({
+                base64: b64,
+                mimeType: 'image/png',
+                filename: 'selection-' + Date.now() + '.png',
+                title: title,
+                category: '场照',
+                displayLocation: '双端展示'
+            });
+            if (r && r.ok) {
+                toast('已上传到作品图库：' + (r.title || '') + '（ID ' + r.id + '）');
+                logOk('个人版', '选区已上传到服务器作品图库 #' + r.id + ' · ' + (r.title || ''));
+            } else {
+                toast('上传作品图库失败：' + ((r && r.error) || '未知错误'), true);
+                logErr('个人版', '选区上传作品图库失败：' + ((r && r.error) || '未知错误'));
+            }
+        } catch (err) {
+            toast('上传作品图库失败：' + (err && err.message ? err.message : err), true);
+        }
+    }
+
+    function initAppNoticeAndUpdate() {
+        if (!root.ZhuangDesktop) return;
+        var api = root.ZhuangDesktop;
+        if (typeof api.onAppNotice === 'function') {
+            api.onAppNotice(function (data) { applyAppNoticePayload(data); });
+        }
+        if (typeof api.onAppUpdateProgress === 'function') {
+            api.onAppUpdateProgress(handleAppUpdateProgress);
+        }
+        var closeBtn = $('announceClose');
+        if (closeBtn) closeBtn.addEventListener('click', function () {
+            var a = getActiveAnnouncementForBar();
+            if (a && !a.isUpdate) writeNoticeDismissed(noticeKey(a));
+            var bar = $('announceBar');
+            if (bar) bar.classList.add('hidden');
+        });
+        var mainEl = $('announceMain');
+        if (mainEl) mainEl.addEventListener('click', function () {
+            var a = getActiveAnnouncementForBar();
+            if (a) openAnnounceModal(a.isUpdate ? null : a);
+        });
+        var updBtn = $('announceUpdateBtn');
+        if (updBtn) updBtn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            var up = state.appUpdate;
+            if (!up.available) return;
+            if (up.phase === 'ready') installAppUpdateNow(false);
+            else if (up.phase === 'installing') return;
+            else startAppUpdateDownload();
+        });
+        var pill = $('appUpdatePill');
+        if (pill) pill.addEventListener('click', function () {
+            var up = state.appUpdate;
+            if (up.available && up.phase === 'ready') { installAppUpdateNow(false); return; }
+            if (state.page !== 'settings') setPage('settings');
+            setTimeout(function () {
+                var card = $('cardAppUpdate');
+                if (card && card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }, 80);
+        });
+        if (typeof api.getAppInfo === 'function') {
+            api.getAppInfo().then(function (info) {
+                state.appInfo = info || null;
+                if (info && info.version) state.appUpdate.currentVersion = info.version;
+                applyPersonalUi();
+                paintAppUpdateCard();
+            }).catch(function () {});
+        }
+        var personalBtn = $('personalGalleryBtn');
+        if (personalBtn) personalBtn.addEventListener('click', function () { uploadSelectionToGalleryPersonal(); });
+        if (typeof api.fetchAppNotice === 'function') {
+            api.fetchAppNotice().then(function (data) {
+                applyAppNoticePayload(data);
+            }).catch(function () {});
+        }
+    }
+
     function init() {
         if (root.MalouIcons) root.MalouIcons.hydrate(document);
         if (root.HuanmengPS && root.HuanmengPS.init) {
@@ -5417,6 +5982,7 @@
             root.ZhuangDesktop.onClashState(function (st) { applyClashState(st); });
         }
         loadStateSettings();
+        initAppNoticeAndUpdate();
         if (state.ui.draft) $('promptInput').value = state.ui.draft;
 
         seedCreateWelcome();
@@ -5494,7 +6060,10 @@
                 if (root.ZhuangDesktop && typeof root.ZhuangDesktop.notify === 'function') {
                     root.ZhuangDesktop.notify({ title: title || 'Aurora Studio', body: body || '生成已完成' }).catch(function () {});
                 }
-            }
+            },
+            reportPromptUsage: reportPromptUsage,
+            uploadPersonalRecord: uploadPersonalRecord,
+            isPersonalMode: isPersonalMode
         };
 
         root.ZhuangAppHooks = {

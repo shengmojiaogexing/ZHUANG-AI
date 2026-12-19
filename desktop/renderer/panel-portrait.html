@@ -94,6 +94,7 @@
             <button class="pt-tool ap-btn sm primary" id="btnLoadPsFull" title="从 Photoshop 读取当前文档整图">从 PS 取全图</button>
             <button class="pt-tool ap-btn sm" id="btnLoadPsSel" title="从 Photoshop 读取当前选区">从 PS 取选区</button>
             <button class="pt-tool ap-btn sm" id="btnPick" title="从电脑选择本地图片">从电脑选图</button>
+            <button class="pt-tool ap-btn sm" id="btnAutoReturn" title="从 PS 取选区 / 全图后，精修结果自动回贴到 Photoshop 原位置的新图层">自动回贴：待取图</button>
             <span class="pt-sep"></span>
             <button class="pt-tool ap-btn sm" id="btnCompare" title="左右分屏对比原图与精修预览">对比</button>
             <span class="pt-source-label" id="sourceLabel">未载入图片</span>
@@ -159,9 +160,9 @@
                         <button class="ap-btn primary" id="btnPreview">预览精修</button>
                         <button class="ap-btn" id="btnExportJpg">导出 JPG</button>
                         <button class="ap-btn" id="btnExportPsd">导出 PSD</button>
-                        <button class="ap-btn" id="btnSendPs">送入 PS</button>
+                        <button class="ap-btn" id="btnSendPs" title="把当前精修结果回贴到 Photoshop 原选区位置的新图层（智能对象）">回贴原选区</button>
                     </div>
-                    <div class="ap-toast pt-foot-msg" id="toast">载入图片后拖动滑块实时预览，满意再导出 / 送入 PS</div>
+                    <div class="ap-toast pt-foot-msg" id="toast">载入图片后拖动滑块实时预览，满意再导出 / 回贴原选区</div>
                     <span class="pt-log-toggle" id="btnToggleLog">▸ 查看日志</span>
                     <div class="ap-log pt-log" id="log"></div>
                 </div>
@@ -239,6 +240,11 @@
     var urls = { orig: '', retouched: '', maps: '' };
     var lastExport = '';
     var fileName = '';
+    var psTarget = null;
+    var autoReturnOn = true;
+    var autoReturnTimer = null;
+    var returning = false;
+    try { autoReturnOn = localStorage.getItem('aurora_portrait_auto_return') !== '0'; } catch (ignore) {}
     var activePreset = '';
     var activeGroup = 'ng';
     var zoom = 1;
@@ -306,6 +312,7 @@
             previewPending = { manual: !!(opts.manual || (previewPending && previewPending.manual)) };
             return;
         }
+        if (autoReturnTimer) { clearTimeout(autoReturnTimer); autoReturnTimer = null; }
         previewing = true;
         var seq = ++previewSeq;
         var params = collectParams(activePreset);
@@ -324,6 +331,7 @@
                 document.querySelectorAll('.pt-vtab').forEach(function (t) { t.classList.toggle('is-active', t.getAttribute('data-view') === 'retouched'); });
             }
             paintPreview();
+            if (autoReturnOn && psTarget) scheduleAutoReturn(750);
             if (opts.manual) {
                 toast('预览完成（' + ((r && r.ms) || 0) + 'ms），可切换对比查看', 'ok');
                 log('精修预览完成，用时 ' + ((r && r.ms) || 0) + 'ms', 'ok');
@@ -344,6 +352,60 @@
         });
     }
     function setStatus(text) { $('stageStatus').textContent = text || ''; }
+
+    /* ---------------- 自动回贴 PS 原选区（原位新建 / 原地刷新图层） ---------------- */
+    function paintAutoReturn() {
+        var btn = $('btnAutoReturn');
+        if (!btn) return;
+        if (!psTarget) {
+            btn.classList.remove('primary');
+            btn.textContent = '自动回贴：待取图';
+            btn.title = '先从 PS 取选区或全图，精修结果会自动回贴到原位置的新图层';
+            return;
+        }
+        btn.classList.toggle('primary', autoReturnOn);
+        btn.textContent = '自动回贴：' + (autoReturnOn ? '开' : '关');
+        btn.title = '开启后，每次实时预览完成都会自动把精修结果回贴到 Photoshop 原选区位置的新图层（同一选区原地刷新，不堆叠图层）';
+    }
+    function scheduleAutoReturn(delay) {
+        if (!autoReturnOn || !psTarget || !loaded) return;
+        if (autoReturnTimer) clearTimeout(autoReturnTimer);
+        autoReturnTimer = setTimeout(function () {
+            autoReturnTimer = null;
+            applyToPsNow(false);
+        }, delay == null ? 750 : delay);
+    }
+    async function applyToPsNow(manual) {
+        if (!loaded) { if (manual) toast('请先载入人像图片', 'err'); return; }
+        if (!psTarget) { if (manual) toast('请先从 PS 取选区 / 取全图，再回贴原选区', 'err'); return; }
+        if (returning) { if (manual) toast('正在回贴中，请稍候…'); return; }
+        if (previewing || busy) { scheduleAutoReturn(500); if (manual) toast('正在推理预览，完成后自动回贴…'); return; }
+        returning = true;
+        var seqAtStart = previewSeq;
+        try {
+            var r = await api.portrait.applyToPs({ params: collectParams(activePreset), target: psTarget });
+            if (r && r.ok) {
+                var isPlaced = r.mode === 'placed';
+                var msg = (manual ? '' : '已自动') + (isPlaced ? '回贴 PS 原选区' : '送入 Photoshop') + '：' + (r.layerName || '人像精修') + (isPlaced ? '（新图层）' : '');
+                toast(msg, 'ok');
+                log(msg, 'ok');
+            }
+        } catch (err) {
+            var m = err && err.message ? err.message : String(err);
+            if (manual) { toast('回贴 PS 失败：' + m, 'err'); log('回贴 PS 失败：' + m, 'err'); }
+            else { log('自动回贴失败：' + m, 'err'); setStatus('自动回贴失败：' + m); }
+        } finally {
+            returning = false;
+            if (previewSeq !== seqAtStart) scheduleAutoReturn(400);
+        }
+    }
+    $('btnAutoReturn').addEventListener('click', function () {
+        if (!psTarget) { toast('请先从 PS 取选区或取全图', 'err'); return; }
+        autoReturnOn = !autoReturnOn;
+        try { localStorage.setItem('aurora_portrait_auto_return', autoReturnOn ? '1' : '0'); } catch (ignore) {}
+        paintAutoReturn();
+        toast(autoReturnOn ? '已开启自动回贴原选区' : '已关闭自动回贴原选区');
+    });
 
     /* ---------------- 分类栏 & 滑块 ---------------- */
     function renderRail() {
@@ -557,8 +619,16 @@
         if (st.faceErr) stats.push('人脸提示：' + st.faceErr);
         $('imgStats').innerHTML = stats.map(function (t) { return '<span class="ap-pill">' + t + '</span>'; }).join('');
         lastExport = '';
+        psTarget = st.psTarget || null;
+        if (autoReturnTimer) { clearTimeout(autoReturnTimer); autoReturnTimer = null; }
+        paintAutoReturn();
         toast('已载入 ' + (st.name || '图片') + '，拖动滑块实时预览', 'ok');
         log('载入完成：' + (st.name || '') + '，人脸 ' + st.faces + ' 张，' + st.fullWidth + '×' + st.fullHeight + (sourceText ? '（' + sourceText + '）' : ''), 'ok');
+        if (psTarget) {
+            var tb = psTarget.bounds;
+            log('回贴目标已锁定：' + (st.sourceLabel || psTarget.label || 'PS 原位置')
+                + (tb ? (' @ ' + Math.round(tb.left) + ',' + Math.round(tb.top) + ' ' + Math.round(tb.width) + '×' + Math.round(tb.height)) : ''), 'ok');
+        }
         if (hasAnyParam()) scheduleLivePreview(80);
     }
     async function loadLocal(filePath) {
@@ -656,17 +726,8 @@
     }
     $('btnExportJpg').addEventListener('click', function () { doExport('jpg'); });
     $('btnExportPsd').addEventListener('click', function () { doExport('psd'); });
-    $('btnSendPs').addEventListener('click', async function () {
-        if (!lastExport) return toast('请先「导出 JPG」或「导出 PSD」，再送入 Photoshop', 'err');
-        setBusy(true);
-        try {
-            await api.portrait.sendToPs({ filePath: lastExport });
-            toast('已送入 Photoshop', 'ok');
-            log('已送入 Photoshop：' + lastExport, 'ok');
-        } catch (err) {
-            var msg = err && err.message ? err.message : String(err);
-            toast('送入 PS 失败：' + msg, 'err'); log('送入 PS 失败：' + msg, 'err');
-        } finally { setBusy(false); }
+    $('btnSendPs').addEventListener('click', function () {
+        applyToPsNow(true);
     });
     $('btnToggleLog').addEventListener('click', function () {
         var box = $('log');
@@ -690,6 +751,7 @@
     renderRail();
     renderSliders();
     paintPreview();
+    paintAutoReturn();
 })();
 </script>
 </body>

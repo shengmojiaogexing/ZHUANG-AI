@@ -2,7 +2,7 @@
     "manifestVersion": 6,
     "id": "com.zhuang.ai.bridge",
     "name": "Aurora Studio 桥接端",
-    "version": "1.2.5",
+    "version": "1.2.6",
     "main": "index.html",
     "host": {
         "app": "PS",

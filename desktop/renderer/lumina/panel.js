@@ -1747,6 +1747,21 @@
             };
             renderResult();
             log('ok', '生成完成 · ' + S.result.images.length + ' 张 · ' + ((S.result.elapsed / 1000).toFixed(1)) + 's');
+            try {
+                if (root.AuroraAppApi && typeof root.AuroraAppApi.reportPromptUsage === 'function') {
+                    root.AuroraAppApi.reportPromptUsage({ prompt: compiled.finalPrompt, model: S.result.modelName, channel: ch, source: 'quick' });
+                }
+                if (root.AuroraAppApi && typeof root.AuroraAppApi.uploadPersonalRecord === 'function') {
+                    root.AuroraAppApi.uploadPersonalRecord({
+                        prompt: compiled.finalPrompt,
+                        model: S.result.modelName,
+                        channel: ch,
+                        source: 'quick',
+                        beforeDataUrl: selectionDataUrl || '',
+                        afterDataUrls: S.result.images.slice()
+                    });
+                }
+            } catch (ignore) {}
             // 把实际出图像素报出来，便于判断是中转给的小还是回贴放大导致糊
             var sizeNote = '';
             try {

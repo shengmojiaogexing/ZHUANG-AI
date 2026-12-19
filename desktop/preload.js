@@ -57,6 +57,21 @@ contextBridge.exposeInMainWorld('ZhuangDesktop', {
     setPanelSide: (name, side) => ipcRenderer.invoke('panel:set-side', name, side),
     onPanelState: (fn) => onChannel('panel:state', fn),
 
+    /* 客户端公告与自动更新（来源：zero-ai.cloud） */
+    getAppInfo: () => ipcRenderer.invoke('app:info'),
+    fetchAppNotice: () => ipcRenderer.invoke('app:notice-fetch'),
+    checkAppUpdate: () => ipcRenderer.invoke('app:update-check'),
+    downloadAppUpdate: (payload) => ipcRenderer.invoke('app:update-download', payload || {}),
+    installAppUpdate: () => ipcRenderer.invoke('app:update-install'),
+    openDownloadedUpdate: () => ipcRenderer.invoke('app:update-open-downloaded'),
+    onAppNotice: (fn) => onChannel('app:notice', fn),
+    onAppUpdateProgress: (fn) => onChannel('app:update-progress', fn),
+
+    /* 提示词汇总上报 / 个人特化版上传 */
+    reportPrompt: (payload) => ipcRenderer.invoke('app:prompt-report', payload || {}),
+    uploadSelectionToGallery: (payload) => ipcRenderer.invoke('app:gallery-upload', payload || {}),
+    uploadPersonalRecord: (payload) => ipcRenderer.invoke('app:record-upload', payload || {}),
+
     /* 内置快捷圆环 */
     getRingStatus: () => ipcRenderer.invoke('ring:get-status'),
     showRing: () => ipcRenderer.invoke('ring:show'),

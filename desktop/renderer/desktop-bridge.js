@@ -11,7 +11,7 @@
     var desk = root.ZhuangDesktop;
     if (!desk || !desk.isDesktop) return;
 
-    var EXPECTED_BRIDGE_VERSION = '1.2.5';
+    var EXPECTED_BRIDGE_VERSION = '1.2.6';
     var bridgeConnected = false;
     var bridgeVersion = '';
     var bridgeHasNeutralGray = true;

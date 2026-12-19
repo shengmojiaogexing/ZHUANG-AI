@@ -193,3 +193,224 @@ input.wx-preset-search {
     height: calc(24px * var(--wx-scale, 1)) !important;
     line-height: calc(24px * var(--wx-scale, 1)) !important;
 }
+
+/* ============ 服务器公告条（启动自动拉取） ============ */
+.wx-announce-bar {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 10px;
+    background: var(--wx-surface);
+    border-bottom: 1px solid var(--wx-line);
+    font-size: 11.5px;
+    line-height: 1.45;
+}
+.wx-announce-bar.hidden { display: none; }
+.wx-announce-tag {
+    flex-shrink: 0;
+    height: 19px;
+    padding: 0 7px;
+    border-radius: 999px;
+    background: var(--wx-green-soft);
+    border: 1px solid var(--wx-green-border);
+    color: var(--wx-green-hover);
+    font-size: 10px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+}
+.wx-announce-bar.is-important .wx-announce-tag {
+    background: rgba(226, 186, 200, 0.18);
+    border-color: rgba(226, 186, 200, 0.45);
+    color: #d98aa8;
+}
+.wx-announce-bar.is-warn .wx-announce-tag {
+    background: rgba(230, 162, 60, 0.16);
+    border-color: rgba(230, 162, 60, 0.45);
+    color: #e6a23c;
+}
+.wx-announce-main { flex: 1; min-width: 0; cursor: pointer; }
+.wx-announce-title {
+    font-weight: 700;
+    color: var(--wx-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.wx-announce-text {
+    color: var(--wx-text-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 11px;
+}
+.wx-announce-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.wx-announce-btn {
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 6px;
+    background: var(--wx-green);
+    color: #ffffff;
+    font-size: 10.5px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.wx-announce-btn.hidden { display: none; }
+.wx-announce-btn:hover { filter: brightness(1.06); }
+.wx-announce-close {
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--wx-muted);
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+}
+.wx-announce-close:hover { background: var(--wx-rail-hover); color: var(--wx-text); }
+
+/* ============ 个人特化版：选区传作品库按钮 ============ */
+.wx-personal-pill {
+    display: inline-flex;
+    align-items: center;
+    height: 26px;
+    padding: 0 8px;
+    border-radius: 7px;
+    background: rgba(226, 186, 200, 0.16);
+    border: 1px solid rgba(226, 186, 200, 0.42);
+    color: #d98aa8;
+    font-size: 10.5px;
+    font-weight: 700;
+    cursor: pointer;
+    margin-right: 5px;
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+.wx-personal-pill:hover { filter: brightness(1.08); }
+.wx-personal-pill.hidden { display: none; }
+
+/* ============ 顶栏更新提示 ============ */
+.wx-update-pill {
+    display: inline-flex;
+    align-items: center;
+    height: 26px;
+    padding: 0 7px;
+    border-radius: 7px;
+    background: var(--wx-green-soft);
+    border: 1px solid var(--wx-green-border);
+    color: var(--wx-green-hover);
+    font-size: 10.5px;
+    font-weight: 700;
+    cursor: pointer;
+    margin-right: 5px;
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+.wx-update-pill:hover { border-color: var(--wx-green); }
+.wx-update-pill.hidden { display: none; }
+.wx-update-pill .wx-dot { margin-right: 4px; flex-shrink: 0; }
+
+/* ============ 公告与版本更新设置卡片 ============ */
+.zs-update-box {
+    margin-top: 8px;
+    padding: 10px;
+    border-radius: 10px;
+    background: var(--wx-surface);
+    border: 1px solid var(--wx-line);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.zs-update-box.hidden { display: none; }
+.zs-update-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11.5px;
+    color: var(--wx-text-2);
+}
+.zs-update-line b { color: var(--wx-text); }
+.zs-update-notes {
+    font-size: 11.5px;
+    color: var(--wx-text-2);
+    white-space: pre-wrap;
+    line-height: 1.55;
+    max-height: 140px;
+    overflow-y: auto;
+    padding: 8px;
+    border-radius: 8px;
+    background: rgba(128, 128, 128, 0.08);
+}
+.zs-update-progress {
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(128, 128, 128, 0.2);
+    overflow: hidden;
+}
+.zs-update-progress > div {
+    height: 100%;
+    width: 0%;
+    border-radius: 999px;
+    background: var(--wx-green);
+    transition: width 0.15s linear;
+}
+.zs-update-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.zs-notice-item {
+    padding: 8px 10px;
+    border-radius: 9px;
+    background: var(--wx-surface);
+    border: 1px solid var(--wx-line);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+.zs-notice-item-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.zs-notice-item-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--wx-text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.zs-notice-item-time { font-size: 10px; color: var(--wx-muted); flex-shrink: 0; }
+.zs-notice-item-body {
+    font-size: 11.5px;
+    color: var(--wx-text-2);
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.zs-notice-empty { font-size: 11.5px; color: var(--wx-muted); padding: 4px 2px; }
+
+/* 公告详情弹层 */
+.wx-notice-modal {
+    width: calc(100% - 44px);
+    max-width: 380px;
+    max-height: 72vh;
+    overflow-y: auto;
+    border-radius: 14px;
+    background: var(--wx-surface);
+    border: 1px solid var(--wx-line);
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.wx-notice-modal h3 { margin: 0; font-size: 14px; font-weight: 800; color: var(--wx-text); }
+.wx-notice-modal .zs-notice-meta { font-size: 10.5px; color: var(--wx-muted); }
+.wx-notice-modal .zs-notice-content {
+    font-size: 12.5px;
+    color: var(--wx-text-2);
+    line-height: 1.65;
+    white-space: pre-wrap;
+    word-break: break-word;
+}

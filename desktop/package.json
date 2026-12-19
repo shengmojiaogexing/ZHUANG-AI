@@ -1,7 +1,7 @@
 {
   "name": "aurora-studio-desktop",
   "productName": "Aurora Studio",
-  "version": "6.1.4",
+  "version": "6.1.5",
   "description": "Aurora Studio 一体化跨平台桌面工作台（五渠道生图/对话 · RunningHub · ComfyUI · Flow 侧展 · 快捷圆环 · 一键中性灰）",
   "main": "main.js",
   "scripts": {
@@ -43,6 +43,8 @@
     },
     "files": [
       "main.js",
+      "app-updater.js",
+      "personal-mode.js",
       "preload.js",
       "preload-panel.js",
       "bridge-server.js",

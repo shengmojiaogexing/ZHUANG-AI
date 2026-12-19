@@ -47,7 +47,8 @@ contextBridge.exposeInMainWorld('AuroraPanelAPI', {
         loadPs: (payload) => ipcRenderer.invoke('portrait:load-ps', payload),
         preview: (payload) => ipcRenderer.invoke('portrait:preview', payload),
         exportResult: (payload) => ipcRenderer.invoke('portrait:export', payload),
-        sendToPs: (payload) => ipcRenderer.invoke('portrait:send-to-ps', payload)
+        sendToPs: (payload) => ipcRenderer.invoke('portrait:send-to-ps', payload),
+        applyToPs: (payload) => ipcRenderer.invoke('portrait:apply-to-ps', payload)
     },
     autofix: {
         defaults: () => ipcRenderer.invoke('autofix:defaults'),

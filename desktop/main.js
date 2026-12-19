@@ -26,6 +26,8 @@ const autofixCtx = require('./autofix/ctx');
 const nodeGraphAdapter = require('./nodegraph/adapter');
 const nodeGraphEngine = require('./nodegraph/engine');
 const nodeGraphPortrait = require('./nodegraph/portrait');
+const appUpdater = require('./app-updater');
+const appPersonal = require('./personal-mode');
 
 function writeCrashLog(tag, err) {
     try {
@@ -56,6 +58,10 @@ let googleClash = null;
 let portraitService = null;
 let popups = {};
 let cachedState = null;
+let appNoticeCache = null;
+let appUpdateDownloaded = null;
+let refreshAppNoticeExternal = null;
+let appNoticeTimer = null;
 
 function currentThemeName() {
     try { return readWindowState().theme || 'gray'; } catch (_) { return 'gray'; }
@@ -973,6 +979,356 @@ function registerIpc() {
         return bridgeServer.call(method, params, timeoutMs);
     }
 
+    /* ---- 修图工作台：精修结果自动回流 PS 原选区（原位置新建 / 原地刷新图层） ---- */
+    let portraitPsTarget = null;   // 最近一次从 PS 采集时的原文档 + 原选区 / 画布范围
+    let portraitAutoLayer = null;  // 当前自动回贴图层 { documentId, layerId, bounds }
+
+    function cloneRect(b) {
+        if (!b) return null;
+        const left = Number(b.left) || 0;
+        const top = Number(b.top) || 0;
+        const right = (b.right != null && isFinite(Number(b.right))) ? Number(b.right) : (left + (Number(b.width) || 0));
+        const bottom = (b.bottom != null && isFinite(Number(b.bottom))) ? Number(b.bottom) : (top + (Number(b.height) || 0));
+        if (!(right > left) || !(bottom > top)) return null;
+        return { left, top, right, bottom, width: right - left, height: bottom - top };
+    }
+
+    function sameRect(a, b) {
+        if (!a || !b) return false;
+        return Math.round(Number(a.left) || 0) === Math.round(Number(b.left) || 0)
+            && Math.round(Number(a.top) || 0) === Math.round(Number(b.top) || 0)
+            && Math.round(Number(a.width) || 0) === Math.round(Number(b.width) || 0)
+            && Math.round(Number(a.height) || 0) === Math.round(Number(b.height) || 0);
+    }
+
+    async function resolvePortraitPsTarget(preferred) {
+        const connected = !!(bridgeServer && typeof bridgeServer.getStatus === 'function' && bridgeServer.getStatus().connected);
+        if (!connected) throw new Error('Photoshop 桥接未连接，请先在 PS 中打开「Aurora 桥接」面板');
+        const want = preferred || null;
+        if (!want) return null;
+        const wantDocId = Number(want.documentId) || 0;
+        const wantBounds = cloneRect(want.bounds);
+        if (wantDocId > 0 && wantBounds) {
+            try {
+                const alive = await bridgeCall('hasDocument', { documentId: wantDocId }, 10000);
+                if (alive && alive.exists) return { documentId: wantDocId, bounds: wantBounds };
+            } catch (_) {}
+        }
+        // 原文档已关闭：回落到当前 PS 文档的选区 / 画布
+        const ctx = await bridgeCall('getContext', {}, 30000);
+        if (!ctx || !ctx.doc) throw new Error('原 Photoshop 文档已关闭，且当前没有打开的文档');
+        const dw = Number(ctx.doc.width) || 0;
+        const dh = Number(ctx.doc.height) || 0;
+        const fallback = cloneRect(ctx.hasSelection ? ctx.bounds : ctx.canvasBounds)
+            || (dw > 0 && dh > 0 ? { left: 0, top: 0, right: dw, bottom: dh, width: dw, height: dh } : null);
+        if (!fallback) throw new Error('无法读取 Photoshop 文档范围');
+        return { documentId: ctx.doc.id, bounds: fallback };
+    }
+
+    async function placePortraitResultToPs(payload) {
+        if (!portraitService) throw new Error('人像精修服务未初始化');
+        const p = payload || {};
+        const cur = portraitService.getState();
+        if (!cur || !cur.loaded) throw new Error('请先载入人像图片');
+        const connected = !!(bridgeServer && typeof bridgeServer.getStatus === 'function' && bridgeServer.getStatus().connected);
+        if (!connected) throw new Error('Photoshop 桥接未连接，请先在 PS 中打开「Aurora 桥接」面板');
+
+        // 1) 结果文件：优先复用已导出的图片文件；否则按当前参数导出全尺寸临时 JPG
+        let filePath = '';
+        let width = 0;
+        let height = 0;
+        const given = p.filePath && fs.existsSync(String(p.filePath)) ? path.resolve(String(p.filePath)) : '';
+        if (given && /\.(jpe?g|png|webp)$/i.test(given)) {
+            filePath = given;
+        } else {
+            const tmpDir = path.join(os.tmpdir(), 'aurora-portrait');
+            fs.mkdirSync(tmpDir, { recursive: true });
+            const outPath = path.join(tmpDir, 'return-' + Date.now() + '.jpg');
+            const exp = await portraitService.exportResult(p.params || null, outPath, 'jpg', 95);
+            filePath = exp.path;
+            width = Number(exp.width) || 0;
+            height = Number(exp.height) || 0;
+        }
+        const ext = path.extname(filePath).toLowerCase();
+        const mimeType = ext === '.png' ? 'image/png' : (ext === '.webp' ? 'image/webp' : 'image/jpeg');
+        const fileUrl = pathToFileURL(filePath).href;
+        const layerName = String(p.layerName || '修图工作台 · 人像精修');
+
+        // 2) 目标：优先回贴到抓取时的原文档原选区（原位），否则回落到当前选区 / 画布
+        const target = await resolvePortraitPsTarget(p.target || portraitPsTarget);
+        if (!target) {
+            // 不是从 PS 取图（本地图片）：保持原有行为，作为新文档打开
+            const res = await bridgeCall('placeOrOpen', {
+                filePath, fileUrl, mimeType, width, height,
+                options: { mode: 'smart', layerMask: true, groupMask: false, layerName, colorMatch: null }
+            }, 180000);
+            return { ok: true, mode: 'document', layerName, width, height, documentId: (res && res.documentId) || 0, layerId: (res && res.layerId) || null };
+        }
+
+        // 3) 同一选区再次回贴：先移除上一次自动回贴图层，原地刷新不堆叠（旧版桥接不支持时自动跳过）
+        if (portraitAutoLayer && portraitAutoLayer.layerId) {
+            const sameTarget = Number(portraitAutoLayer.documentId) === Number(target.documentId)
+                && sameRect(portraitAutoLayer.bounds, target.bounds);
+            if (sameTarget) {
+                try {
+                    await bridgeCall('removeLayer', { documentId: portraitAutoLayer.documentId, layerId: portraitAutoLayer.layerId }, 30000);
+                } catch (_) {}
+            }
+            portraitAutoLayer = null;
+        }
+
+        const res = await bridgeCall('placeOrOpen', {
+            filePath, fileUrl, mimeType, width, height,
+            options: {
+                documentId: target.documentId,
+                bounds: target.bounds,
+                mode: 'smart',
+                layerMask: true,
+                groupMask: false,
+                layerName,
+                colorMatch: null
+            }
+        }, 180000);
+        const placedLayerId = res && res.layerId ? Number(res.layerId) : 0;
+        if (placedLayerId > 0) portraitAutoLayer = { documentId: target.documentId, layerId: placedLayerId, bounds: target.bounds };
+        return {
+            ok: true,
+            mode: 'placed',
+            layerName,
+            layerId: placedLayerId || null,
+            documentId: target.documentId,
+            bounds: target.bounds,
+            width,
+            height,
+            layerMasked: !!(res && res.layerMasked),
+            smartObject: !!(res && res.smartObject)
+        };
+    }
+    ipcMain.handle('portrait:apply-to-ps', async (_ev, payload) => placePortraitResultToPs(payload));
+
+    /* ---- 客户端公告与自动更新（来源：zero-ai.cloud） ---- */
+    function buildNoticeResponse(payload, error) {
+        const currentVersion = app.getVersion();
+        const release = payload && payload.release ? payload.release : null;
+        const evalRes = appUpdater.evaluateRelease(currentVersion, release);
+        return {
+            ok: !error,
+            error: error ? String(error.message || error) : '',
+            currentVersion,
+            announcements: payload ? payload.announcements : [],
+            announcement: payload ? payload.announcement : null,
+            release,
+            updateAvailable: !!evalRes.available,
+            forced: !!evalRes.forced,
+            latestVersion: evalRes.latestVersion || '',
+            fetchedAt: payload ? payload.fetched_at : 0,
+            noticeUrl: appUpdater.noticeUrl()
+        };
+    }
+
+    async function refreshAppNotice(silent) {
+        try {
+            const payload = await appUpdater.fetchNoticePayload();
+            appNoticeCache = payload;
+            const out = buildNoticeResponse(payload, null);
+            sendToRenderer('app:notice', out);
+            return out;
+        } catch (err) {
+            const out = buildNoticeResponse(appNoticeCache || null, err);
+            if (!silent) sendToRenderer('app:notice', out);
+            return out;
+        }
+    }
+    refreshAppNoticeExternal = refreshAppNotice;
+
+    ipcMain.handle('app:info', () => ({
+        version: app.getVersion(),
+        name: app.getName(),
+        packaged: app.isPackaged,
+        platform: process.platform,
+        exe: app.getPath('exe'),
+        portable: !!process.env.PORTABLE_EXECUTABLE_FILE,
+        personal: !!appPersonal.enabled,
+        noticeUrl: appUpdater.noticeUrl()
+    }));
+
+    ipcMain.handle('app:notice-fetch', async () => {
+        if (appNoticeCache && Date.now() - appNoticeCache.fetched_at < 60 * 1000) {
+            return buildNoticeResponse(appNoticeCache, null);
+        }
+        return await refreshAppNotice(false);
+    });
+
+    ipcMain.handle('app:update-check', async () => await refreshAppNotice(false));
+
+    ipcMain.handle('app:update-download', async (_ev, payload) => {
+        try {
+            const p = payload || {};
+            const rel = (appNoticeCache && appNoticeCache.release) || {};
+            const version = String(p.version || rel.version || '').trim();
+            let url = String(p.url || rel.download_url || '').trim();
+            if (url && url.startsWith('/')) url = 'https://zero-ai.cloud' + url;
+            if (!url) return { ok: false, error: '服务器未配置安装包下载地址' };
+            const sha256 = String(p.sha256 || rel.sha256 || '').trim().toUpperCase();
+            const safeVer = version.replace(/[^\w.\-]+/g, '_') || 'latest';
+            const fileName = path.basename(url.split('?')[0]) || ('Aurora-Studio-' + safeVer + '-Windows-Setup.exe');
+            const dir = path.join(app.getPath('temp'), 'aurora-update');
+            const dest = path.join(dir, 'v' + safeVer + '-' + fileName);
+            if (fs.existsSync(dest) && fs.statSync(dest).size > 1024 * 1024) {
+                if (sha256) {
+                    try {
+                        const existingSha = await appUpdater.sha256File(dest);
+                        if (existingSha === sha256) {
+                            appUpdateDownloaded = { filePath: dest, version, sha256, size: fs.statSync(dest).size };
+                            sendToRenderer('app:update-progress', { phase: 'downloaded', version, loaded: appUpdateDownloaded.size, total: appUpdateDownloaded.size, percent: 100, reused: true });
+                            return { ok: true, reused: true, ...appUpdateDownloaded };
+                        }
+                    } catch (_) {}
+                }
+            }
+            sendToRenderer('app:update-progress', { phase: 'download', version, loaded: 0, total: Number(p.size) || 0, percent: 0 });
+            const r = await appUpdater.downloadUpdateFile(url, dest, {
+                sha256,
+                expectedSize: Number(p.size) || 0,
+                onProgress: (info) => sendToRenderer('app:update-progress', Object.assign({ phase: 'download', version }, info))
+            });
+            appUpdateDownloaded = { filePath: r.filePath, version, sha256: r.sha256, size: r.size };
+            sendToRenderer('app:update-progress', { phase: 'downloaded', version, loaded: r.size, total: r.size, percent: 100 });
+            return { ok: true, ...appUpdateDownloaded };
+        } catch (err) {
+            const msg = err && err.message ? err.message : String(err);
+            sendToRenderer('app:update-progress', { phase: 'error', error: msg });
+            return { ok: false, error: msg };
+        }
+    });
+
+    ipcMain.handle('app:update-install', async () => {
+        try {
+            if (!appUpdateDownloaded || !appUpdateDownloaded.filePath || !fs.existsSync(appUpdateDownloaded.filePath)) {
+                return { ok: false, error: '尚未下载更新安装包' };
+            }
+            if (process.platform !== 'win32') {
+                shell.showItemInFolder(appUpdateDownloaded.filePath);
+                return { ok: false, error: '当前系统不支持自动安装，已打开安装包位置' };
+            }
+            const r = appUpdater.spawnInstaller(appUpdateDownloaded.filePath, {
+                pid: process.pid,
+                execPath: app.getPath('exe'),
+                portable: !!process.env.PORTABLE_EXECUTABLE_FILE,
+                version: appUpdateDownloaded.version
+            });
+            if (!r || !r.ok) return { ok: false, error: (r && r.error) || '启动安装程序失败' };
+            setTimeout(() => {
+                app.isQuitting = true;
+                app.quit();
+            }, 700);
+            return { ok: true };
+        } catch (err) {
+            return { ok: false, error: err && err.message ? err.message : String(err) };
+        }
+    });
+
+    ipcMain.handle('app:update-open-downloaded', () => {
+        if (appUpdateDownloaded && appUpdateDownloaded.filePath && fs.existsSync(appUpdateDownloaded.filePath)) {
+            return shell.openPath(appUpdateDownloaded.filePath);
+        }
+        return '尚未下载更新安装包';
+    });
+
+    /* ---- 提示词汇总上报 / 个人特化版（选区传作品库 + 生成记录） ---- */
+    function dataUrlToBlob(dataUrl) {
+        const m = String(dataUrl || '').match(/^data:([^;,]+)?(;base64)?,([\s\S]*)$/);
+        if (!m) return null;
+        const mime = m[1] || 'image/png';
+        const buf = m[2] ? Buffer.from(m[3], 'base64') : Buffer.from(decodeURIComponent(m[3]), 'utf8');
+        return { blob: new Blob([buf], { type: mime }), mime };
+    }
+
+    ipcMain.handle('app:prompt-report', async (_ev, payload) => {
+        try {
+            const p = payload || {};
+            const prompt = String(p.prompt || '').trim();
+            if (!prompt) return { ok: false, error: '空提示词' };
+            const url = appPersonal.promptsUrl || 'https://zero-ai.cloud/api/app/prompts';
+            const res = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'User-Agent': 'AuroraStudio/' + app.getVersion() },
+                body: JSON.stringify({
+                    prompt: prompt.slice(0, 8000),
+                    model: String(p.model || '').slice(0, 160),
+                    channel: String(p.channel || '').slice(0, 80),
+                    source: String(p.source || '').slice(0, 60),
+                    client: 'desktop-' + app.getVersion()
+                }),
+                signal: AbortSignal.timeout(12000)
+            });
+            const data = await res.json().catch(() => ({}));
+            return { ok: res.ok && data.ok !== false, inserted: Number(data.inserted) || 0, error: data.error || '' };
+        } catch (err) {
+            return { ok: false, error: err && err.message ? err.message : String(err) };
+        }
+    });
+
+    ipcMain.handle('app:gallery-upload', async (_ev, payload) => {
+        try {
+            if (!appPersonal.enabled) return { ok: false, error: '当前为正常版，未启用个人特化功能' };
+            const p = payload || {};
+            const b64 = String(p.base64 || '').replace(/^data:image\/[\w.+-]+;base64,/, '');
+            if (!b64) return { ok: false, error: '没有可上传的图像' };
+            const buf = Buffer.from(b64, 'base64');
+            const mime = String(p.mimeType || 'image/png');
+            const fd = new FormData();
+            fd.append('photo', new Blob([buf], { type: mime }), String(p.filename || ('selection-' + Date.now() + '.png')));
+            fd.append('title', String(p.title || '').slice(0, 160));
+            fd.append('category', String(p.category || '场照').slice(0, 40));
+            fd.append('display_location', String(p.displayLocation || '双端展示').slice(0, 40));
+            const res = await fetch(appPersonal.galleryUrl || 'https://zero-ai.cloud/api/app/gallery/upload', {
+                method: 'POST',
+                headers: { 'X-Aurora-Personal-Key': appPersonal.uploadKey || '', 'User-Agent': 'AuroraStudio-Personal/' + app.getVersion() },
+                body: fd,
+                signal: AbortSignal.timeout(180000)
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.ok === false) return { ok: false, error: data.error || data.message || ('HTTP ' + res.status) };
+            return { ok: true, id: data.id, url: data.url, title: data.title, category: data.category, display_location: data.display_location };
+        } catch (err) {
+            return { ok: false, error: err && err.message ? err.message : String(err) };
+        }
+    });
+
+    ipcMain.handle('app:record-upload', async (_ev, payload) => {
+        try {
+            if (!appPersonal.enabled) return { ok: false, error: '当前为正常版，未启用个人特化功能' };
+            const p = payload || {};
+            const prompt = String(p.prompt || '').trim();
+            if (!prompt) return { ok: false, error: '空提示词' };
+            const fd = new FormData();
+            fd.append('prompt', prompt.slice(0, 8000));
+            fd.append('model', String(p.model || '').slice(0, 160));
+            fd.append('channel', String(p.channel || '').slice(0, 80));
+            fd.append('source', String(p.source || '').slice(0, 60));
+            const extOf = (mime) => (mime.indexOf('jpeg') >= 0 ? 'jpg' : (mime.indexOf('webp') >= 0 ? 'webp' : 'png'));
+            const before = dataUrlToBlob(p.beforeDataUrl);
+            if (before) fd.append('before', before.blob, 'before.' + extOf(before.mime));
+            const afters = Array.isArray(p.afterDataUrls) ? p.afterDataUrls.slice(0, 8) : [];
+            afters.forEach((u, i) => {
+                const b = dataUrlToBlob(u);
+                if (b) fd.append('after', b.blob, 'after' + (i + 1) + '.' + extOf(b.mime));
+            });
+            const res = await fetch(appPersonal.recordsUrl || 'https://zero-ai.cloud/api/app/records', {
+                method: 'POST',
+                headers: { 'X-Aurora-Personal-Key': appPersonal.uploadKey || '', 'User-Agent': 'AuroraStudio-Personal/' + app.getVersion() },
+                body: fd,
+                signal: AbortSignal.timeout(240000)
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.ok === false) return { ok: false, error: data.error || data.message || ('HTTP ' + res.status) };
+            return { ok: true, id: data.id, before_url: data.before_url, after_urls: data.after_urls || [] };
+        } catch (err) {
+            return { ok: false, error: err && err.message ? err.message : String(err) };
+        }
+    });
+
     /**
      * 建层并导出 PSD：UXP 桥接已连接时走桥接（PS 内 UXP DOM），
      * 否则回退到 Photoshop 原生 ExtendScript/COM（同为 PS 自身脚本建层）。
@@ -1108,6 +1464,7 @@ function registerIpc() {
     ipcMain.handle('portrait:load', async (_ev, payload) => {
         if (!portraitService) throw new Error('人像精修服务未初始化');
         const p = payload || {};
+        portraitPsTarget = null;
         const st = await portraitService.loadImage(p.filePath, p.options || {});
         try {
             const pv = fs.readFileSync(st.previewPath);
@@ -1160,6 +1517,14 @@ function registerIpc() {
         const st = await portraitService.loadImage(filePath, p.options || {});
         st.source = mode === 'selection' ? 'ps-selection' : 'ps-full';
         st.sourceLabel = mode === 'selection' ? 'Photoshop 选区' : ('Photoshop 全图 · ' + (ctx.doc.name || '未命名'));
+        portraitPsTarget = {
+            documentId: ctx.doc.id,
+            bounds: cloneRect(bounds),
+            mode: mode,
+            docName: ctx.doc.name || '',
+            label: st.sourceLabel
+        };
+        st.psTarget = portraitPsTarget;
         try { st.previewDataUrl = 'data:image/png;base64,' + fs.readFileSync(st.previewPath).toString('base64'); } catch (_) { st.previewDataUrl = ''; }
         try { st.mapsDataUrl = 'data:image/png;base64,' + fs.readFileSync(st.mapsPath).toString('base64'); } catch (_) { st.mapsDataUrl = ''; }
         return st;
@@ -1196,18 +1561,8 @@ function registerIpc() {
 
     ipcMain.handle('portrait:send-to-ps', async (_ev, payload) => {
         const p = payload || {};
-        if (!p.filePath || !fs.existsSync(p.filePath)) throw new Error('找不到要送入 Photoshop 的文件');
-        const ext = path.extname(p.filePath).toLowerCase();
-        const mimeType = ext === '.png' ? 'image/png' : (ext === '.webp' ? 'image/webp' : 'image/jpeg');
-        const url = pathToFileURL(p.filePath).href;
-        return bridgeCall('placeOrOpen', {
-            filePath: p.filePath,
-            fileUrl: url,
-            mimeType,
-            width: Number(p.width) || 0,
-            height: Number(p.height) || 0,
-            options: { smartObject: true }
-        }, 180000);
+        if (p.filePath && !fs.existsSync(p.filePath)) throw new Error('找不到要送入 Photoshop 的文件');
+        return placePortraitResultToPs(p);
     });
 
     /* ---- 自动修图（橙子AI核心 + 插件渠道 + PS 建层导出 PSD） ---- */
@@ -1777,7 +2132,7 @@ if (!gotLock) {
         const ws = readWindowState();
 
         bridgeServer = new PsBridgeServer({
-            port: 19876,
+            port: Number(process.env.AURORA_BRIDGE_PORT) || 19876,
             onStatus: (st) => sendToRenderer('bridge:status', st),
             onDoc: (doc) => sendToRenderer('bridge:doc', doc),
             onProgress: (ev) => sendToRenderer('bridge:rpc-progress', ev),
@@ -1837,6 +2192,15 @@ if (!gotLock) {
         registerIpc();
         createWindow();
         setupTray();
+
+        // 启动后自动拉取服务器公告与最新版本信息（每 30 分钟刷新一次）
+        setTimeout(() => {
+            if (typeof refreshAppNoticeExternal === 'function') refreshAppNoticeExternal(true).catch(() => {});
+        }, 1200);
+        if (appNoticeTimer) clearInterval(appNoticeTimer);
+        appNoticeTimer = setInterval(() => {
+            if (typeof refreshAppNoticeExternal === 'function') refreshAppNoticeExternal(true).catch(() => {});
+        }, 30 * 60 * 1000);
 
         try {
             await flowDrawer.start();

@@ -162,11 +162,11 @@ class PsBridgeServer {
                 if (doc !== undefined) this.lastDoc = doc;
                 if (Array.isArray(docIds)) this.lastDocIds = docIds;
                 this.emitLog('ok', 'Photoshop 桥接插件已连接 v' + this.clientMeta.version + (this.lastDoc ? (' · 文档：' + this.lastDoc.name) : ''));
-                if (this.clientMeta.version && this.clientMeta.version !== '1.2.5') {
+                if (this.clientMeta.version && this.clientMeta.version !== '1.2.6') {
                     const pv = this.clientMeta.version.split('.').map(function (n) { return parseInt(n, 10) || 0; });
-                    const older = (pv[0] < 1) || (pv[0] === 1 && pv[1] < 2) || (pv[0] === 1 && pv[1] === 2 && pv[2] < 5);
+                    const older = (pv[0] < 1) || (pv[0] === 1 && pv[1] < 2) || (pv[0] === 1 && pv[1] === 2 && pv[2] < 6);
                     if (older) {
-                        this.emitLog('warn', '当前 PS 桥接插件版本为 v' + this.clientMeta.version + '，建议在桌面端点击「安装 PS 桥接」升级至 v1.2.5 并重启 PS，以启用 8K 本地无损直传、单图层独立蒙版与自动校色修复');
+                        this.emitLog('warn', '当前 PS 桥接插件版本为 v' + this.clientMeta.version + '，建议点击标题栏桥接徽标升级至 v1.2.6 并重启 PS，以启用 8K 本地无损直传、单图层独立蒙版、自动校色与修图工作台原地回贴');
                     }
                 }
                 this.onStatus(this.getStatus());
