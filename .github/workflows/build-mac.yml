@@ -1,0 +1,48 @@
+name: Build Aurora Studio macOS
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-mac:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Prepare bridge sibling and fresh mac hook
+        run: |
+          cp -R bridge ZHUANG-AI-Bridge
+          chmod +x ZHUANG-AI-Bridge/install-mac.sh
+          rm -f desktop/build/mac-cmd-right-hook
+
+      - name: Install dependencies
+        working-directory: desktop
+        run: npm install
+
+      - name: Build macOS arm64 dmg and zip
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run build:mac:arm64
+
+      - name: List build output
+        working-directory: desktop
+        run: ls -lh dist/
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Aurora-Studio-macOS-arm64
+          path: |
+            desktop/dist/*.dmg
+            desktop/dist/*.zip
+          if-no-files-found: error
