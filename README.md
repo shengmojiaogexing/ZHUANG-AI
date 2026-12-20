@@ -34,7 +34,7 @@ API Key 与历史原图完全留在本地，零构建即改即用，支持 Windo
 
 > [!NOTE]
 > **最新发布：Aurora Studio 桌面端 6.1.5 · PS UXP 插件 5.10.5 · 桥接端 1.2.6**（2026-12-20）
-> 安装包、校验值与更新说明见 [Releases v6.1.5](https://github.com/shengmojiaogexing/ZHUANG-AI/releases/tag/v6.1.5)。桌面端源码位于 `desktop/`，PS UXP 插件 5.10.5 源码位于 `uxp/`（安装步骤见 [`uxp/README.md`](uxp/README.md)），桥接端 1.2.6 源码位于 `bridge/`；旧版 2.1.0 插件源码仍保留在 `plugin/`。macOS 6.1.5 待构建，暂附 6.1.2 DMG / zip。
+> 安装包、校验值与更新说明见 [Releases v6.1.5](https://github.com/shengmojiaogexing/ZHUANG-AI/releases/tag/v6.1.5)。桌面端源码位于 `desktop/`，PS UXP 插件 5.10.5 源码位于 `uxp/`（安装步骤见 [`uxp/README.md`](uxp/README.md)），桥接端 1.2.6 源码位于 `bridge/`；旧版 2.1.0 插件源码仍保留在 `plugin/`。macOS 6.1.5 已提供 Apple Silicon（arm64）DMG / zip（GitHub Actions 构建，工作流见 `.github/workflows/build-mac.yml`）。
 
 ---
 
